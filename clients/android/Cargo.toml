@@ -35,3 +35,8 @@ serde_json = "=1.0.157"
 # A workspace of its own (not clients/Cargo.toml's): ferrotwin's dependency tree stays out of the
 # desktop clients' lock file, and ferrotwin generates the Android project under its target/.
 [workspace]
+
+# Live's spoken replies play through AAudio, looked up at run time (dlopen): ferrotwin links against an
+# API level below AAudio's 26, and the voice-call usage is API 28.
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"

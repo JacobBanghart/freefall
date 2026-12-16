@@ -712,7 +712,11 @@ class SafetyGate:
         t0 = time.perf_counter()
         answers = None
         backend = ""
-        if self.decider is not None:
+        # `decider = "local"` is the keyword heuristic this method falls back
+        # to below, which knows when the target alone decides: asked first on
+        # the whole context, it read the task, so every element step of a task
+        # that mentions passwords or sending asked.
+        if self.decider is not None and not isinstance(self.decider, LocalDecider):
             try:
                 # asyncio.timeout, not wait_for: a turn the brain cancels must
                 # stay cancelled on Python 3.11 (tests/test_no_wait_for.py).

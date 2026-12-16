@@ -19,7 +19,7 @@ Sideload only: Google Play restricts AccessibilityService apps that aren't acces
 | Drive | Taps, long presses (`click X Y right`), swipes (`drag`, `scroll`) as accessibility gestures. Back and Home are global actions. No other keys | posted mouse and keyboard |
 | Stop (Esc twice) | The app's Stop button, the system's floating accessibility button, and the Stop on the Live notification | Esc twice |
 | Confirmations | Freefall comes to the front with the line and Approve or Deny, and the session keeps running meanwhile (`ConfirmPolicy::Ask`). Approved, the bound app comes back and the line runs. The countdown, or Stop, denies | macOS app asks; headless clients deny |
-| Live | Mic at 16 kHz, upsampled to the protocol's 24 kHz `audio_in`, plus frames. `live.start` without voice: what it heard and its answers show as text | macOS app |
+| Live | Mic at 16 kHz (the call source, with echo cancelling), upsampled to the protocol's 24 kHz `audio_in`, plus frames. Replies play aloud (`voice_out` through AAudio, routed like a call so the echo canceller hears them) and show as text. Speaking over a reply cuts it at once. `"speak": false` keeps it text only | macOS app |
 
 `session.create.platform` is `android`. The brain then writes a touch prompt with the same command
 lines (`src/freefall/brain/prompt.py`, `live/agent.py` `live_prompt`).
@@ -72,6 +72,9 @@ These runs used an Android 16 emulator with no accounts, the free-tier Gemini ke
 
 - **Dry run:** frames and the element table reach the brain. The planned lines (`press #1`, `scroll`,
   `click`) come back as dry-run results, and the screen doesn't change.
+- **Voice:** "What app is open? Answer in one sentence." got a 2.4 s spoken reply. Android listed
+  Freefall's AAudio player with `usage=USAGE_VOICE_COMMUNICATION`. For barge-in, a second question
+  came 7 s into a 24 s reply: the reply stopped after 6.8 s, and the second answer played.
 - **Live:** for the spoken request "What app is open, and what can I do on this screen?", the log
   showed `heard:` with the request and `agent: That is the Settings app. You can manage your Wi Fi,
   mobile data, hotspot, and airplane mode here.`
@@ -87,13 +90,9 @@ These runs used an Android 16 emulator with no accounts, the free-tier Gemini ke
 
 - **Remote brain:** the session socket has no auth, so the brain stays on loopback. A phone on the
   tailnet needs a token (and `wss://`) first.
-- **Voice out:** Live runs without its spoken replies (`speak` off), and the app shows transcripts.
-  `Client::voice` keeps the PCM, but nothing plays it yet.
 - **Keys:** there's no `press enter` (ferrotwin has no IME action yet). Tap the on-screen button.
 - **`open "App"`:** the core still refuses to act on it. The app opens the bound app when the
   session starts.
-- **The local decider asks about every line of a risky task:** it scores the whole context, so a
-  request that says "passwords" makes every press ask. That's the brain's design, not Android's.
 - **Takeover:** the user's own touches aren't observed, so they don't interrupt a batch.
 - **Dialog windows:** frames show the app's top window. A dialog that isn't full screen is framed
   with the core's 8 px crop padding, so coordinates on it may be off by up to 8 px. Element lines

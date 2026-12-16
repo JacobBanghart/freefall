@@ -25,6 +25,7 @@ use serde_json::Value;
 pub mod agent;
 pub mod audio;
 pub mod backends;
+pub mod voice;
 
 use agent::{Cmd, Settings, Update};
 
@@ -62,7 +63,8 @@ pub fn start() {
 /// `freefall.json` in the app's files directory (put there with `adb shell
 /// run-as` on a debug build), for repeatable emulator runs:
 /// `{"brain": "...", "package": "...", "mode": "dry-run", "request": "...",
-/// "autostart": true, "live": false, "recording": "request.wav", "provider": "..."}`.
+/// "autostart": true, "live": false, "recording": "request.wav", "provider": "...",
+/// "speak": true}`.
 fn read_config() -> Option<Value> {
     let path = ferrotwin::platform::data_dir().join("freefall.json");
     let text = std::fs::read_to_string(path).ok()?;
@@ -172,6 +174,8 @@ ferrotwin::screen! {
         /// From freefall.json: a request the phone's text to speech says into Live.
         spoken_request: String,
         provider: String,
+        /// From freefall.json `"speak": false`: Live answers in text only.
+        silent: bool,
         autostart_request: String,
         autostart_live: bool,
         configured: bool,
@@ -217,6 +221,7 @@ ferrotwin::screen! {
                 label,
                 mode: MODES[self.mode.min(2) as usize],
                 live_provider: (!self.provider.is_empty()).then(|| self.provider.clone()),
+                speak: !self.silent,
             };
             let handle = agent::spawn(settings, |u| HomeModel::shared().update(move |h| h.apply(u)));
             *SESSION.lock().unwrap() = Some(handle);
@@ -394,6 +399,7 @@ impl Home {
         self.recording = s("recording").unwrap_or_default();
         self.spoken_request = s("spoken_request").unwrap_or_default();
         self.provider = s("provider").unwrap_or_default();
+        self.silent = cfg.get("speak").and_then(Value::as_bool) == Some(false);
         if cfg.get("autostart").and_then(Value::as_bool) == Some(true) {
             self.autostart_request = s("request").unwrap_or_default();
             self.autostart_live = cfg.get("live").and_then(Value::as_bool) == Some(true);

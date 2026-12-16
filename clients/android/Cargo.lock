@@ -412,6 +412,7 @@ dependencies = [
  "ferrotwin-microphone",
  "ferrotwin-speech",
  "freefall-client-core",
+ "libc",
  "log",
  "serde_json",
  "uniffi",

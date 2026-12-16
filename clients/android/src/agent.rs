@@ -15,6 +15,7 @@ use freefall_client_core::transport::WsTransport;
 use freefall_client_core::{Client, ClientConfig};
 
 use crate::backends;
+use crate::voice::{self, Player};
 
 /// This app, as ferrotwin.toml names it.
 const APP_ID: &str = "dev.freefall.android";
@@ -30,6 +31,8 @@ pub struct Settings {
     pub mode: Mode,
     /// `live.start` provider; None: the brain's `live_provider`.
     pub live_provider: Option<String>,
+    /// Live answers aloud (`live.start` speak); off: transcripts only.
+    pub speak: bool,
 }
 
 /// What the UI sends the session.
@@ -138,6 +141,12 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
     let mut heard = String::new();
     // An open confirmation: until when it waits for the user (then it is denied).
     let mut asking: Option<Instant> = None;
+    // Live's voice, opened with the first reply; samples played at the last
+    // check, to log each reply's length once it has played.
+    let mut player: Option<Player> = None;
+    let mut played_at = 0u64;
+    let mut reply_from = 0u64;
+    let mut voice_tick = Instant::now();
     loop {
         if let Some(until) = asking {
             let answer = match confirms.try_recv() {
@@ -162,11 +171,19 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                     say(ui, format!("you: {text}"));
                     c.send_text(&text)?;
                 }
-                Ok(Cmd::LiveStart) => c.live_start(s.live_provider.as_deref(), false)?,
-                Ok(Cmd::LiveStop) => c.live_stop()?,
+                Ok(Cmd::LiveStart) => c.live_start(s.live_provider.as_deref(), s.speak)?,
+                Ok(Cmd::LiveStop) => {
+                    c.live_stop()?;
+                    if let Some(p) = &player {
+                        p.flush();
+                    }
+                }
                 Ok(Cmd::Audio(pcm)) => c.send_audio(&pcm)?,
                 Ok(Cmd::Stop) => {
                     c.user_stop()?; // denies an open confirmation too
+                    if let Some(p) = &player {
+                        p.flush();
+                    }
                     asking = None;
                     crate::show_confirm("");
                     say(ui, "stopped by you: nothing more runs in this session".into());
@@ -179,6 +196,13 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
         }
         if let Some(event) = c.pump(Duration::from_millis(20))? {
             match event {
+                BrainEvent::LiveActivity(a) if a.who == Speaker::Agent && a.interrupted == Some(true) => {
+                    // Barge-in: the user spoke over the reply, which stops at once.
+                    if let Some(p) = &player {
+                        p.flush();
+                        say(ui, "voice: cut, you spoke over it".into());
+                    }
+                }
                 BrainEvent::LiveState(l) => {
                     ui(Update::Live(l.on));
                     let mut line = format!(
@@ -246,6 +270,25 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
             say(ui, format!("say: {line}"));
         }
         shown_said = c.said.len();
+        while let Some(bytes) = c.voice.pop_front() {
+            player.get_or_insert_with(Player::start).play(voice::samples(&bytes));
+        }
+        if let Some(p) = player
+            .as_ref()
+            .filter(|_| voice_tick.elapsed() >= Duration::from_secs(1))
+        {
+            // Nothing more played in the last second: the reply has ended.
+            voice_tick = Instant::now();
+            let now = p.played();
+            if now == played_at && now > reply_from {
+                say(
+                    ui,
+                    format!("voice: played {:.1} s", (now - reply_from) as f64 / voice::RATE as f64),
+                );
+                reply_from = now;
+            }
+            played_at = now;
+        }
         if !c.stopped() && last_frame.elapsed() >= Duration::from_secs(1) {
             last_frame = Instant::now();
             match c.capture_once() {

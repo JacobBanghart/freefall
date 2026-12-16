@@ -37,7 +37,7 @@ from ..tasks.routines import Recording
 from ..elements import ElementStore
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
-from . import routines
+from . import reports, routines
 
 HEADER = struct.Struct(">BdI")
 ACTION_TIMES_KEPT = 200
@@ -302,6 +302,9 @@ class Session:
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
         self.request_pointer = None  # {x, y} global points sent with the current request
         self.telemetry = None  # also set by the bench for planner runs
+        report_cmd = getattr(cfg, "report_cmd", None)
+        self.reporter = reports.Reporter(report_cmd) if report_cmd else None
+        self.last_brain = None  # the last task's brain: its lines go into a user's report
         if getattr(cfg, "log_sessions", False):
             from ..telemetry import Telemetry
 
@@ -1027,29 +1030,55 @@ class Session:
                 self.tasks.note(failure_note(result, message), t.id)
                 self.stopped.add(t.id)
                 log(f"task {t.id} {result.status}: {message}")
+                self.report(f"task {result.status}", task=t.title, outcome=message, brain=b)
                 await self.emit("error", code=result.status, message=message)
         except TimeoutError:
             message = "Task exceeded its time limit"
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
             log(f"task {t.id} timeout: {message}")
+            self.report("task timeout", task=t.title, outcome=message, brain=b)
             await self.emit("error", code="timeout", message=message)
         except asyncio.CancelledError:
             await self._cancelled_job(t)
             raise
         except Exception as exc:
-            await self.task_crashed(t, exc)
+            await self.task_crashed(t, exc, b)
+        self.last_brain = b
         self.tasks.done(t.id)
         self.current = None
         await self.publish_tasks(t.id, candidate)
         await self.label("Listening")
 
-    async def task_crashed(self, t, exc: Exception) -> None:
+    def report(self, kind, *, task="", outcome="", brain=None, note="") -> bool:
+        """Send a problem report (report_cmd) without waiting for it: the
+        task, how it ended, the lines that ran and the run record's path.
+        False when reports are off or this one was dropped as a repeat."""
+        if self.reporter is None:
+            return False
+        path = getattr(self.telemetry, "path", None)
+        text = reports.describe(
+            kind,
+            task=task,
+            outcome=outcome,
+            lines=list(getattr(brain, "confirmed", None) or ()),
+            asked=list(getattr(brain, "asked", None) or ()),
+            platform=self.platform,
+            mode=self.mode,
+            provider=getattr(self.cfg, "provider", ""),
+            run_record=f"{path} (session {self.id})" if path else "",
+            note=note,
+        )
+        # A user's own report always goes; an automatic one once per outcome.
+        return self.reporter.send(text, key="" if note else f"{kind}|{outcome}")
+
+    async def task_crashed(self, t, exc: Exception, brain=None) -> None:
         """An unexpected exception ended the task: name it instead of a bare "Task failed"."""
         message = f"Task failed: {error_text(exc)}"[:300]
         self.stopped.add(t.id)
         self.tasks.note(message, t.id)
         log(f"task {t.id} failed: {message}")
+        self.report("task crashed", task=t.title, outcome=message, brain=brain)
         await self.emit("error", code="task", message=message)
 
     # ------------------------------------------------------- instant commands

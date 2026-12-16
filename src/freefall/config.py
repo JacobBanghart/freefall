@@ -113,6 +113,8 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "anthropic_effort",
         # Every screen question then runs the planner: more billed calls.
         "live_delegate",
+        # A program the brain runs with task text on stdin.
+        "report_cmd",
     }
 )
 
@@ -269,6 +271,13 @@ class Config:
     # xhigh, max). Thinking counts against max_tokens, so a planner turn on a
     # thinking model may need "low". "" = the model's default.
     anthropic_effort: str = ""
+
+    # Problem reports: a command run with a report on stdin when a task fails,
+    # and when the user asks Live to report something, e.g.
+    # ["t3", "thread", "send", "THREAD_ID", "-"] to post into a T3 Code
+    # thread whose agent fixes Freefall. [] = off. Reports hold task text and
+    # the lines that ran, so point it only at something of the user's own.
+    report_cmd: list[str] = field(default_factory=list)
 
     # storage
     runs_dir: str = "runs"

@@ -153,6 +153,18 @@ TOOLS = [
     ),
 ]
 
+# Offered only when the brain has report_cmd (reports.py).
+REPORT_TOOL = ToolSpec(
+    "report",
+    "Send a problem report to the people who fix Freefall: what went wrong, in the user's words. Use it when the "
+    "user asks you to report something, or says Freefall did the wrong thing or got stuck.",
+    {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+)
+REPORT_LINE = (
+    "\n- If the user asks you to report a problem, or says Freefall did the wrong thing or got stuck, call report "
+    "with what went wrong in their words, then say it was reported."
+)
+
 VOICE_TOOLS = [t for t in TOOLS if t.name in ("say", "task")]
 
 _VERB = re.compile(r"^\s*(?:[-*•>]+\s*|\d+[.)]\s+|`+)?([A-Za-z_]+)\b")
@@ -328,10 +340,13 @@ class LiveAgent:
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
         platform = getattr(self.s, "platform", None)
+        reports = getattr(self.s, "reporter", None) is not None
+        extra = [REPORT_TOOL] if reports else []
+        line = REPORT_LINE if reports else ""
         if self.delegate_all:
-            await self.backend.connect(voice_prompt(platform), VOICE_TOOLS)
+            await self.backend.connect(voice_prompt(platform) + line, VOICE_TOOLS + extra)
         else:
-            await self.backend.connect(live_prompt(platform), TOOLS)
+            await self.backend.connect(live_prompt(platform) + line, TOOLS + extra)
         self.metrics.started_t = self.s.clock.now()
         self.loops = [
             asyncio.create_task(self._events()),
@@ -521,8 +536,9 @@ class LiveAgent:
             "say": self.tool_say,
             "task": self.tool_task,
             "draw": self.tool_draw,
+            "report": self.tool_report,
         }.get(ev.name)
-        if self.delegate_all and ev.name not in ("say", "task"):
+        if self.delegate_all and ev.name not in ("say", "task", "report"):
             handler = None  # not offered: the planner acts
         try:
             result = await handler(**ev.args) if handler else {"ok": False, "error": f"unknown tool {ev.name}"}
@@ -726,6 +742,23 @@ class LiveAgent:
             await s.stop()
             return {"ok": True}
         return {"ok": True, "tasks": [s.describe(t) for t in s.tasks.recent(8)]}
+
+    async def tool_report(self, text: str = "") -> dict:
+        """The user's problem report, with the last task and its lines."""
+        s = self.s
+        if getattr(s, "reporter", None) is None:
+            return {"ok": False, "error": "reports are off"}
+        last = s.tasks.recent(1)
+        d = s.describe(last[0]) if last else {}
+        notes = d.get("notes") or []
+        sent = s.report(
+            "user report",
+            task=d.get("title", ""),
+            outcome=f"{d['state']}: {notes[-1]}" if d and notes else d.get("state", ""),
+            brain=getattr(s, "last_brain", None),
+            note=text.strip() or "(no details)",
+        )
+        return {"ok": sent, "note": "reported" if sent else "too many reports this hour; not sent"}
 
     async def _watch_delegate(self, task_id: int) -> None:
         job = self.s.job

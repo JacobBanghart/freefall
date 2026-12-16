@@ -116,6 +116,13 @@ To have one model decide and another talk, set `provider` to the planner (for ex
 `anthropic:claude-sonnet-5-5`) and `live_delegate = true`. The Live model then only listens and
 speaks: it hands every screen question and task to the planner and reads back its answer.
 
+To have Freefall report its own problems, set `report_cmd` in the brain's config (never from
+`./freefall.toml`). The brain runs it with a short report on stdin when a task fails, and when you
+tell Live "report this". The report holds the task, how it ended, the last lines with their results,
+the lines you had to approve and the run record's path. For a T3 Code thread whose agent fixes
+Freefall, use `report_cmd = ["t3", "thread", "send", "THREAD_ID", "-"]`. Reports include what you
+asked for and what was typed, so send them only to something of your own.
+
 ## Tested on a phone
 
 These runs used a Pixel 11 Pro on Android 17, paired over Tailscale, with the brain on the devbox's

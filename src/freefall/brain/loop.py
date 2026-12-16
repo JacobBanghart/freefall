@@ -294,6 +294,7 @@ class Brain:
         self.ax_chain = ax_chain
         self.user_idle = user_idle
         self.confirmed: list[str] = []
+        self.asked: list[str] = []  # lines the user approved, with why the gate asked (problem reports)
         self.feedback: list[str] = []
         self.transcript: list[str] = []
         self.hints: list[str] = []
@@ -1052,6 +1053,8 @@ class Brain:
             status = "ok, simulated"
         if verdict.action == "confirm":
             status += ", would ask user" if self.cfg.dry_run else ""
+        elif verdict.reason.endswith("(confirmed by user)"):
+            self.asked.append(f"{cmd.as_written} ({verdict.reason.removesuffix(' (confirmed by user)')})")
         self.confirmed.append(f"{cmd.as_written} ({status})")
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "note" and res.error is None:

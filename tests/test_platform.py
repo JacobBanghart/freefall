@@ -74,7 +74,7 @@ def test_session_create_reads_the_platform(monkeypatch):
         asyncio.run(create(platform="beos"))
     with pytest.raises(ValueError):
         asyncio.run(create(platform=["windows"]))
-    assert PLATFORMS == ("macos", "windows", "linux")
+    assert PLATFORMS == ("macos", "windows", "linux", "android")
 
 
 def test_gate_uses_the_clients_platform_not_the_brains(monkeypatch):
@@ -142,3 +142,29 @@ def test_a_windows_session_plans_ctrl_end_to_end(monkeypatch):
 
     lines = asyncio.run(run())
     assert lines == ["press control+="], lines
+
+
+def test_android_prompts_are_touch_not_keyboard():
+    p = system_prompt(platform="android", draw=False)
+    assert "operates an Android phone" in p
+    for touch in ("(tap)", "click X Y right           (long press)", "press escape              (Android Back)", "press home"):
+        assert touch in p, touch
+    for desk in ("cmd+", "ctrl+", "alt+tab", "Spotlight", "computer"):
+        assert desk not in p, desk
+    guide = system_prompt(platform="android", guide=True)
+    assert "on their Android phone" in guide and "Mac" not in guide
+
+
+def test_android_live_prompt_and_shortcuts():
+    from freefall.brain.loop import global_shortcut
+    from freefall.live.agent import LIVE_PROMPT, live_prompt
+
+    live = live_prompt("android")
+    assert "on the user's Android phone" in live and "press escape (Back)" in live
+    assert "cmd+a" not in live and "ctrl+a" not in live
+    assert live_prompt("linux") == live_prompt(None) == LIVE_PROMPT
+    # Home leaves the bound app: a global action, refused in background mode.
+    assert global_shortcut(parse_line("press home"), "android")
+    assert not global_shortcut(parse_line("press escape"), "android")
+    # "go back" is Android's Back (the client presses Back for escape).
+    assert instant.match("go back", platform="android").keys == ("escape",)

@@ -147,7 +147,7 @@
         "drive_consent": {"type": "boolean"},
         "capture": {"enum": ["screen", "app"]},
         "confirmations": {"type": "boolean"},
-        "platform": {"enum": ["macos", "windows", "linux"], "description": "The keyboard the planner writes for: ctrl shortcuts on windows and linux, cmd on macos. Absent: the brain assumes its own OS."},
+        "platform": {"enum": ["macos", "windows", "linux", "android"], "description": "The keyboard the planner writes for: ctrl shortcuts on windows and linux, cmd on macos. android: a phone, so the planner writes taps (click), long presses (click X Y right), swipes (drag, scroll), press escape for Back and press home for Home. Absent: the brain assumes its own OS."},
         "app_notes": {"type": "boolean"}
       },
       "examples": [{"client": "Freefall.app/0.2", "displays": [{"id": 1, "width_pt": 1512, "height_pt": 982, "scale": 2, "origin": [0, 0]}], "modes": ["dry-run"], "mode": "dry-run", "input_backend": "dry-run", "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]}]

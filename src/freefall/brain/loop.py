@@ -115,8 +115,9 @@ class BrainConfig:
     # refused here before the safety gate or the client sees it. A turn that
     # does not ask to inspect ends the run: the user acts next.
     guide: bool = False
-    # The client's OS from session.create: macos, windows or linux. The
-    # planner prompt names ctrl shortcuts instead of cmd off macOS.
+    # The client's OS from session.create: macos, windows, linux or android.
+    # The planner prompt names ctrl shortcuts instead of cmd off macOS, and
+    # taps and swipes on Android.
     platform: str | None = None  # None: the brain's own OS (platforms.py)
     # The client draws every shape, the answer card and ink (capability
     # `draw`). Off: only point and the four v1 ink lines go out; other draw
@@ -157,6 +158,8 @@ GLOBAL_COMBOS = {
         {"option", "shift", "tab"},
         {"option", "f2"},
     ],
+    # Home leaves the app the session acts in (Back stays inside it).
+    "android": [{"home"}],
 }
 
 

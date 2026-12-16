@@ -1,0 +1,210 @@
+//! One session with the brain on a worker thread: the core's `Client` with
+//! the Android backends, a frame and element table each second while the
+//! bound app is in front, the user's requests, Live mode with the microphone
+//! (or a recorded request, on the emulator), and the Stop control.
+
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use freefall_client_core::protocol::{BrainEvent, Mode};
+use freefall_client_core::privacy::CaptureScope;
+use freefall_client_core::protocol::brain::Speaker;
+use freefall_client_core::transport::WsTransport;
+use freefall_client_core::{Client, ClientConfig};
+
+use crate::backends;
+
+pub const CLIENT_NAME: &str = concat!("freefall-android/", env!("CARGO_PKG_VERSION"));
+
+#[derive(Debug, Clone)]
+pub struct Settings {
+    pub brain: String,
+    /// The bound app's package, and the name the brain sees for it.
+    pub package: String,
+    pub label: String,
+    pub mode: Mode,
+    /// `live.start` provider; None: the brain's `live_provider`.
+    pub live_provider: Option<String>,
+}
+
+/// What the UI sends the session.
+#[derive(Debug)]
+pub enum Cmd {
+    Text(String),
+    LiveStart,
+    LiveStop,
+    /// PCM16 24 kHz mono.
+    Audio(Vec<i16>),
+    /// The user's Stop: Esc twice on a phone.
+    Stop,
+    Quit,
+}
+
+/// What the session tells the UI.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Update {
+    Status(String),
+    Log(String),
+    Live(bool),
+    Ended(String),
+}
+
+pub struct Handle {
+    pub cmds: Sender<Cmd>,
+    pub confirms: Sender<bool>,
+}
+
+pub fn spawn(settings: Settings, ui: impl Fn(Update) + Send + 'static) -> Handle {
+    let (cmds, cmd_rx) = mpsc::channel();
+    let (confirms, confirm_rx) = mpsc::channel();
+    thread::spawn(move || {
+        let reason = match run(&settings, &cmd_rx, confirm_rx, &ui) {
+            Ok(()) => "session ended".to_string(),
+            Err(e) => format!("session ended: {e}"),
+        };
+        log::info!("freefall: {reason}");
+        ui(Update::Live(false));
+        ui(Update::Ended(reason));
+    });
+    Handle { cmds, confirms }
+}
+
+fn mode_name(m: Mode) -> &'static str {
+    m.as_str()
+}
+
+fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl Fn(Update)) -> Result<(), String> {
+    let (b, shared) = backends::backends(&s.package);
+    let mut cfg = ClientConfig::new(CLIENT_NAME);
+    cfg.mode = s.mode;
+    cfg.drive_consent = s.mode == Mode::Drive; // the user picked Drive in the app
+    cfg.live = true;
+    cfg.scope = CaptureScope::Private { display: 1, binding: shared.binding, name: s.label.clone() };
+    ui(Update::Status(format!("Connecting to {}", s.brain)));
+    let t = WsTransport::connect(&s.brain, Duration::from_secs(5))?;
+    let mut c = Client::new(cfg, t, b);
+    // The confirmer runs on this thread inside `pump`: the prompt shows in
+    // the app, and the session waits for Approve, Deny or Stop until the
+    // countdown ends, which is a denial.
+    c.set_confirmer(Box::new(move |r| {
+        log::info!("freefall: confirm? {}", r.summary);
+        crate::show_confirm(&r.summary);
+        let deadline = Duration::from_secs_f64(r.countdown_s.clamp(1.0, 120.0));
+        let answer = confirms.recv_timeout(deadline).unwrap_or(false);
+        crate::show_confirm("");
+        log::info!("freefall: confirm answered {answer}");
+        answer
+    }));
+    let created = c.start(Duration::from_secs(5))?;
+    say(ui, format!("session {} with {} ({})", created.session, created.brain, created.provider.unwrap_or_default()));
+    ui(Update::Status(format!("Connected, {} on {}", mode_name(s.mode), s.label)));
+    // The bound app comes to the front; frames start once it is there.
+    if let Err(e) = ferrotwin_apps::launch(&s.package) {
+        say(ui, format!("could not open {}: {e:?}", s.package));
+    }
+    let mut last_frame = Instant::now() - Duration::from_secs(5);
+    let mut shown_results = 0;
+    let mut shown_said = 0;
+    let mut sent_frames = 0u32;
+    let mut no_frame_logged = false;
+    loop {
+        loop {
+            match cmds.try_recv() {
+                Ok(Cmd::Text(text)) => {
+                    say(ui, format!("you: {text}"));
+                    c.send_text(&text)?;
+                }
+                Ok(Cmd::LiveStart) => c.live_start(s.live_provider.as_deref(), false)?,
+                Ok(Cmd::LiveStop) => c.live_stop()?,
+                Ok(Cmd::Audio(pcm)) => c.send_audio(&pcm)?,
+                Ok(Cmd::Stop) => {
+                    c.user_stop()?;
+                    say(ui, "stopped by you: nothing more runs in this session".into());
+                    ui(Update::Status("Stopped".into()));
+                    ui(Update::Live(false));
+                }
+                Ok(Cmd::Quit) | Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+                Err(mpsc::TryRecvError::Empty) => break,
+            }
+        }
+        if let Some(event) = c.pump(Duration::from_millis(20))? {
+            match event {
+                BrainEvent::LiveState(l) => {
+                    ui(Update::Live(l.on));
+                    let mut line = format!("live {} {}", if l.on { "on" } else { "off" }, l.provider.unwrap_or_default());
+                    if let Some(e) = l.error {
+                        line.push_str(&format!(": {e}"));
+                    }
+                    say(ui, line);
+                }
+                BrainEvent::LiveTranscript(t) if t.is_final != Some(false) => {
+                    let who = if t.role == Speaker::User { "heard" } else { "agent" };
+                    say(ui, format!("{who}: {}", t.text));
+                }
+                BrainEvent::Commands(batch) => {
+                    for cmd in &batch.cmds {
+                        say(ui, format!("cmd {} {}", cmd.cmd_id, cmd.line));
+                    }
+                }
+                BrainEvent::TaskUpdated(t) => say(ui, format!("task {} {}: {}", t.task_id, t.state, t.title)),
+                BrainEvent::Error(e) => say(ui, format!("brain error {}: {}", e.code, e.message)),
+                BrainEvent::Label(l) => ui(Update::Status(l.label)),
+                _ => {}
+            }
+        }
+        for r in &c.results[shown_results..] {
+            let observed = r.observed.as_ref().map(|o| o.to_string()).unwrap_or_default();
+            say(ui, format!("result {} ok={} {}{}", r.cmd_id, r.ok, r.error.as_deref().unwrap_or_default(), observed));
+        }
+        shown_results = c.results.len();
+        for line in &c.said[shown_said..] {
+            say(ui, format!("say: {line}"));
+        }
+        shown_said = c.said.len();
+        if !c.stopped() && last_frame.elapsed() >= Duration::from_secs(1) {
+            last_frame = Instant::now();
+            match c.capture_once() {
+                Ok(true) => {
+                    sent_frames += 1;
+                    no_frame_logged = false;
+                    if sent_frames == 1 || sent_frames % 30 == 0 {
+                        say(ui, format!("frames sent: {sent_frames}"));
+                    }
+                }
+                Ok(false) => {
+                    if !no_frame_logged {
+                        let why = c.log.last().cloned().unwrap_or_default();
+                        say(ui, format!("no frame ({why}): is {} in front?", s.label));
+                        no_frame_logged = true;
+                    }
+                }
+                Err(e) => say(ui, format!("capture: {e}")),
+            }
+        }
+    }
+}
+
+fn say(ui: &impl Fn(Update), line: String) {
+    log::info!("freefall: {line}");
+    ui(Update::Log(line));
+}
+
+/// Streams a recorded request into Live as if spoken, in real time, then
+/// `tail` of silence so the model hears the end of the turn.
+pub fn play_recording(cmds: Sender<Cmd>, pcm24: Vec<i16>, tail: Duration) {
+    thread::spawn(move || {
+        const CHUNK: usize = 960; // 40 ms at 24 kHz
+        let silence = vec![0i16; CHUNK];
+        let chunks = pcm24.chunks(CHUNK).map(<[i16]>::to_vec).chain(std::iter::repeat_n(silence, (tail.as_millis() / 40) as usize));
+        let start = Instant::now();
+        for (i, chunk) in chunks.enumerate() {
+            if cmds.send(Cmd::Audio(chunk)).is_err() {
+                return;
+            }
+            let due = start + Duration::from_millis(40 * (i as u64 + 1));
+            thread::sleep(due.saturating_duration_since(Instant::now()));
+        }
+        log::info!("freefall: recorded request played");
+    });
+}

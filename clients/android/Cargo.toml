@@ -1,0 +1,35 @@
+[package]
+name = "freefall-android"
+description = "Freefall for Android: a thin client of the Freefall brain on the shared Rust core, as a ferrotwin app"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "freefall_android"
+# lib: the host tests; cdylib: Android's library; staticlib: what ferrotwin builds for iOS (unused).
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[dependencies]
+# The shared client core (protocol, session, safety, privacy), as on Windows and Linux.
+freefall-client-core = { path = "../core" }
+# ferrotwin from its repository, at one commit. Every ferrotwin crate comes from the same one, and so
+# does the ferrotwin CLI (cargo install --locked --git https://github.com/JacobBanghart/ferrotwin --rev 2bfe529469f3c16c7149ac1b4d5ae62316dd1a16 ferrotwin-cli).
+ferrotwin = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "2bfe529469f3c16c7149ac1b4d5ae62316dd1a16" }
+# The accessibility service: the bound app's windows, screenshots, node tree, actions, gestures, Back.
+ferrotwin-accessibility = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "2bfe529469f3c16c7149ac1b4d5ae62316dd1a16" }
+# The microphone for Live mode, with the foreground service whose notification has a Stop.
+ferrotwin-microphone = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "2bfe529469f3c16c7149ac1b4d5ae62316dd1a16" }
+# The bound app's name, and opening it.
+ferrotwin-apps = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "2bfe529469f3c16c7149ac1b4d5ae62316dd1a16" }
+# Only for its INTERNET permission (the WebSocket to the brain); no HTTP client feature is on.
+ferrotwin-http = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "2bfe529469f3c16c7149ac1b4d5ae62316dd1a16" }
+# ferrotwin's UniFFI, exactly: one library, one set of bindings (`ferrotwin doctor` fails on two).
+uniffi = "=0.33.0"
+log = "0.4"
+serde_json = "=1.0.157"
+
+# A workspace of its own (not clients/Cargo.toml's): ferrotwin's dependency tree stays out of the
+# desktop clients' lock file, and ferrotwin generates the Android project under its target/.
+[workspace]

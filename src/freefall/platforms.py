@@ -1,17 +1,19 @@
-"""The client's OS, from `platform` in session.create: macos, windows, linux.
+"""The client's OS, from `platform` in session.create: macos, windows, linux, android.
 
 It decides which keyboard the planner writes for (ctrl shortcuts on Windows
 and Linux, where `cmd` is the Windows or Super key), which key combos the
 safety gate treats as deleting or as plain navigation, and which shell text
-it denies. A client that names no platform gets the brain's own OS.
+it denies. Android is a phone: the planner writes taps and swipes, Back and
+Home (platforms.py has no keyboard for it). A client that names no platform
+gets the brain's own OS.
 """
 
 from __future__ import annotations
 
 import sys
 
-PLATFORMS = ("macos", "windows", "linux")
-PLATFORM_NAMES = {"macos": "macOS", "windows": "Windows", "linux": "Linux"}
+PLATFORMS = ("macos", "windows", "linux", "android")
+PLATFORM_NAMES = {"macos": "macOS", "windows": "Windows", "linux": "Linux", "android": "Android"}
 
 
 def local_platform() -> str:

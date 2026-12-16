@@ -1,0 +1,4 @@
+/target
+# Signing keys stay out of the repository (docs/getting-started.md, "Release builds").
+*.jks
+*.keystore

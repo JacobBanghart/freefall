@@ -142,7 +142,10 @@ def is_browser(app: str | None) -> bool:
 
 
 def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
-    mac = resolve_platform(platform) == "macos"
+    resolved = resolve_platform(platform)
+    mac = resolved == "macos"
+    if name == "back" and resolved == "android":
+        return ("escape",)  # the Android client presses Back for escape
     if name == "back":
         return ("cmd", "[") if mac else ("alt", "left")
     if name == "forward":
@@ -231,7 +234,8 @@ def match(
     if not any(q in s for q in "\"'“”‘«»"):
         m = _SHORTCUT.match(low.lstrip("¡¿").strip())
         if m and m.lastgroup:
-            if m.lastgroup in BROWSER_ONLY and not is_browser(app):
+            android_back = m.lastgroup == "back" and platform == "android"  # Back works in every app
+            if m.lastgroup in BROWSER_ONLY and not is_browser(app) and not android_back:
                 # Not here, and not as anything else either: "open the find
                 # bar" must not become `open "find bar"`.
                 return None

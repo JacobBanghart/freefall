@@ -139,8 +139,9 @@ impl Mode {
 }
 
 /// `platform` in session.create: which keyboard the planner writes for
-/// (ctrl shortcuts on Windows and Linux, cmd on macOS).
-pub const PLATFORMS: [&str; 3] = ["macos", "windows", "linux"];
+/// (ctrl shortcuts on Windows and Linux, cmd on macOS; android is a phone:
+/// taps and swipes, Back and Home).
+pub const PLATFORMS: [&str; 4] = ["macos", "windows", "linux", "android"];
 
 /// The platform a client binary declares, from its name: "freefall-windows/…"
 /// is windows, "freefall-linux/…" linux. Other names (tests) declare none and
@@ -150,6 +151,7 @@ pub fn platform_of(client_name: &str) -> Option<&'static str> {
     match base {
         "freefall-windows" => Some("windows"),
         "freefall-linux" => Some("linux"),
+        "freefall-android" => Some("android"),
         _ => None,
     }
 }
@@ -415,6 +417,10 @@ pub enum BrainEvent {
     Error(ErrorEvent),
     AxQuery(AxQuery),
     TaskUpdated(TaskUpdated),
+    /// Live mode (clients that send the `live` capability).
+    LiveState(brain::LiveState),
+    LiveTranscript(brain::LiveTranscript),
+    LiveActivity(brain::LiveActivity),
     Other(String),
 }
 
@@ -443,6 +449,9 @@ impl BrainEvent {
             ev::ERROR => BrainEvent::Error(data(&env)?),
             ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
+            ev::LIVE_STATE => BrainEvent::LiveState(data(&env)?),
+            ev::LIVE_TRANSCRIPT => BrainEvent::LiveTranscript(data(&env)?),
+            ev::LIVE_ACTIVITY => BrainEvent::LiveActivity(data(&env)?),
             other if BRAIN_TO_CLIENT.contains(&other) => BrainEvent::Other(other.to_string()),
             other => return Err(format!("unknown event {other}")),
         })
@@ -479,6 +488,7 @@ mod tests {
     fn platform_comes_from_the_client_binary() {
         assert_eq!(platform_of("freefall-windows/0.1"), Some("windows"));
         assert_eq!(platform_of("freefall-linux/0.1"), Some("linux"));
+        assert_eq!(platform_of("freefall-android/0.1"), Some("android"));
         assert_eq!(platform_of("freefall-test/0.1"), None);
         assert_eq!(platform_of("freefall-windows-evil/0.1"), None);
         assert!(PLATFORMS.contains(&"windows"));

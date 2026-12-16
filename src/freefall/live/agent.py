@@ -53,6 +53,24 @@ Tools:
 
 If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word."""
 
+def live_prompt(platform: str | None = None) -> str:
+    """LIVE_PROMPT for the client's OS (session.create `platform`). Android
+    is a phone: taps and swipes, Back is `press escape`, no shortcuts."""
+    if platform != "android":
+        return LIVE_PROMPT
+    host = "Windows PC" if sys.platform == "win32" else "Mac"
+    key = "ctrl" if sys.platform == "win32" else "cmd"
+    out = LIVE_PROMPT.replace(f"on the user's {host}.", "on the user's Android phone.")
+    out = out.replace(f"press {key}+a       wait 300", "press escape (Back)  wait 300")
+    out = out.replace(
+        "@\"target\" is a short description",
+        "click taps and scroll swipes. @\"target\" is a short description",
+    )
+    out = out.replace("Esc clears them.", "they clear on their own.")
+    return out
+
+
+
 TOOLS = [
     ToolSpec(
         "act",
@@ -274,7 +292,7 @@ class LiveAgent:
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
-        await self.backend.connect(LIVE_PROMPT, TOOLS)
+        await self.backend.connect(live_prompt(getattr(self.s, "platform", None)), TOOLS)
         self.metrics.started_t = self.s.clock.now()
         self.loops = [
             asyncio.create_task(self._events()),

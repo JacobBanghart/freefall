@@ -28,9 +28,13 @@ pub struct ClientConfig {
     pub scope: CaptureScope,
     pub drive_consent: bool,
     pub confirm: ConfirmPolicy,
-    /// `platform` in session.create (macos, windows, linux): the brain plans
-    /// ctrl shortcuts on Windows and Linux. From the client name by default.
+    /// `platform` in session.create (macos, windows, linux, android): the
+    /// brain plans ctrl shortcuts on Windows and Linux, taps on Android. From
+    /// the client name by default.
     pub platform: Option<String>,
+    /// Advertise the `live` capability: the client streams its microphone
+    /// (`audio_in`) and starts Live mode with `live.start`.
+    pub live: bool,
 }
 
 impl ClientConfig {
@@ -42,12 +46,21 @@ impl ClientConfig {
             drive_consent: false,
             confirm: ConfirmPolicy::Deny,
             platform: platform_of(client_name).map(str::to_string),
+            live: false,
         }
     }
 }
 
 /// Drains the user's input since the last call (the OS monitor).
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
+
+/// Asks the user about a `confirm.request` (a client with UI); true approves.
+/// It may block until the user answers or the countdown runs out (a denial).
+pub type Confirmer = Box<dyn FnMut(&ConfirmRequest) -> bool>;
+
+/// Agent voice kept for the client to play (Live with `speak`), at most this
+/// many chunks; older ones are dropped.
+const KEEP_VOICE: usize = 256;
 
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
@@ -77,6 +90,11 @@ pub struct Client<T: Transport> {
     /// brain messages and before every command, so takeover and Esc twice
     /// fire while a batch runs.
     monitor: Option<UserMonitor>,
+    confirmer: Option<Confirmer>,
+    audio_seq: u32,
+    /// PCM16 24 kHz mono agent voice (`voice_out`), oldest first, for the
+    /// client to play.
+    pub voice: VecDeque<Vec<u8>>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -106,6 +124,9 @@ impl<T: Transport> Client<T> {
             finished: Vec::new(),
             stopped: false,
             monitor: None,
+            confirmer: None,
+            audio_seq: 0,
+            voice: VecDeque::new(),
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -145,6 +166,9 @@ impl<T: Transport> Client<T> {
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
         }
+        if self.cfg.live {
+            capabilities.push("live".to_string());
+        }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
         if self.cfg.platform.as_deref() == Some("windows")
@@ -180,6 +204,72 @@ impl<T: Transport> Client<T> {
 
     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
+    }
+
+    /// Start Live mode (`live.start`): the brain answers `live.state`. `speak`
+    /// asks for the model's voice (`voice_out`, kept in [`Client::voice`]).
+    pub fn live_start(&mut self, provider: Option<&str>, speak: bool) -> Result<(), String> {
+        if !self.cfg.live {
+            return Err("this session did not advertise the live capability".into());
+        }
+        if self.stopped {
+            return Err("stopped by the user".into());
+        }
+        let mut data = serde_json::Map::new();
+        if let Some(p) = provider {
+            data.insert("provider".into(), json!(p));
+        }
+        if speak {
+            data.insert("speak".into(), json!(true));
+        }
+        self.send(ev::LIVE_START, &Value::Object(data))
+    }
+
+    pub fn live_stop(&mut self) -> Result<(), String> {
+        self.send(ev::LIVE_STOP, &json!({}))
+    }
+
+    /// One chunk of microphone audio, PCM16 24 kHz mono (`audio_in`). Nothing
+    /// is sent after a stop.
+    pub fn send_audio(&mut self, pcm: &[i16]) -> Result<(), String> {
+        if self.stopped || !self.cfg.live || pcm.is_empty() {
+            return Ok(());
+        }
+        self.audio_seq = self.audio_seq.wrapping_add(1);
+        let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+        self.t
+            .send_binary(media::encode(MediaKind::AudioIn, self.now(), self.audio_seq, &bytes))
+    }
+
+    /// The end of one spoken request (push to talk released).
+    pub fn audio_end(&mut self) -> Result<(), String> {
+        self.send(ev::INPUT_AUDIO_END, &json!({}))
+    }
+
+    /// The user's own stop control (a phone has no Esc key): the same as Esc
+    /// twice. Everything in flight is NACKed with scope `escape`, nothing runs
+    /// or is captured after it, and the session stays stopped.
+    pub fn user_stop(&mut self) -> Result<(), String> {
+        if self.stopped {
+            return Ok(());
+        }
+        let t = self.now();
+        let esc = |t| UserEvent {
+            kind: safety::UserEventKind::KeyDown { escape: true },
+            tag: 0,
+            t,
+        };
+        self.on_user_event(esc(t))?;
+        if !self.stopped {
+            self.on_user_event(esc(t))?;
+        }
+        Ok(())
+    }
+
+    /// A client with UI asks the user about confirmations instead of
+    /// answering from [`ConfirmPolicy`].
+    pub fn set_confirmer(&mut self, confirmer: Confirmer) {
+        self.confirmer = Some(confirmer);
     }
 
     /// Capture and send one frame if the scope allows it, then the target's
@@ -291,7 +381,16 @@ impl<T: Transport> Client<T> {
         let text = match self.t.recv(timeout)? {
             // Only when nothing has arrived: a stop already sent comes first.
             None => return self.run_queue().map(|_| None),
-            Some(Incoming::Binary(_)) => return Ok(None), // agent voice: not in this skeleton
+            Some(Incoming::Binary(b)) => {
+                // Agent voice (Live with speak): kept for the client to play.
+                if let Ok((MediaKind::VoiceOut, _, _, pcm)) = media::decode(&b) {
+                    self.voice.push_back(pcm.to_vec());
+                    while self.voice.len() > KEEP_VOICE {
+                        self.voice.pop_front();
+                    }
+                }
+                return Ok(None);
+            }
             Some(Incoming::Closed) => return Err("brain closed the session".into()),
             Some(Incoming::Text(t)) => t,
         };
@@ -320,7 +419,16 @@ impl<T: Transport> Client<T> {
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                let asked = match self.confirmer.as_mut() {
+                    Some(ask) if !self.stopped => ask(r),
+                    _ => false,
+                };
+                let approved = !self.stopped
+                    && if self.confirmer.is_some() {
+                        asked
+                    } else {
+                        self.cfg.confirm == ConfirmPolicy::Approve
+                    };
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));
                 self.send(
                     ev::CONFIRM_REPLY,
@@ -353,7 +461,11 @@ impl<T: Transport> Client<T> {
                     },
                 )?;
             }
-            BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}
+            BrainEvent::TaskUpdated(_)
+            | BrainEvent::LiveState(_)
+            | BrainEvent::LiveTranscript(_)
+            | BrainEvent::LiveActivity(_)
+            | BrainEvent::Other(_) => {}
         }
         Ok(())
     }

@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Install the debug build on an emulator and start a session from a config:
+#
+#   scripts/emulator-run SERIAL CONFIG.json [RECORDING.wav]
+#
+# CONFIG.json becomes the app's files/freefall.json (src/lib.rs, read_config):
+# the brain URL, the bound app's package, the mode, and a request or Live to
+# start on its own. RECORDING.wav (16-bit PCM) is copied beside it for Live
+# on an emulator, whose microphone hears nothing.
+#
+# The brain stays on the computer's loopback: `adb reverse` makes the
+# emulator's 127.0.0.1:8765 the computer's. Use an emulator with no accounts
+# signed in: Live streams the bound app's screen and the audio to the model.
+#
+# Never `am force-stop` the app or `--relaunch` it: Android turns its
+# accessibility service off when the app is force-stopped.
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+serial="${1:?serial, e.g. emulator-5554}"
+config="${2:?config json}"
+recording="${3:-}"
+pkg=dev.freefall.android
+service="$pkg/dev.ferrotwin.accessibility.TwinAccessibilityService"
+adb=(adb -s "$serial")
+apk="$here/target/ferrotwin/freefall-android/android/app/build/outputs/apk/debug/app-debug.apk"
+
+[[ -f $apk ]] || { echo "no debug APK: ferrotwin build android --abis x86_64" >&2; exit 1; }
+"${adb[@]}" install -r -g "$apk" >/dev/null
+# Keep whatever services are on already; add Freefall's.
+current="$("${adb[@]}" shell settings get secure enabled_accessibility_services | tr -d '\r')"
+case ":$current:" in
+  *":$service:"*) ;;
+  ":null:" | "::") "${adb[@]}" shell settings put secure enabled_accessibility_services "$service" ;;
+  *) "${adb[@]}" shell settings put secure enabled_accessibility_services "$current:$service" ;;
+esac
+"${adb[@]}" shell settings put secure accessibility_enabled 1
+# The floating accessibility button is Freefall's Stop.
+"${adb[@]}" shell settings put secure accessibility_button_targets "$service"
+"${adb[@]}" reverse tcp:8765 tcp:8765 >/dev/null
+
+"${adb[@]}" push "$config" /data/local/tmp/freefall.json >/dev/null
+"${adb[@]}" shell "run-as $pkg sh -c 'mkdir -p files && cp /data/local/tmp/freefall.json files/freefall.json'"
+if [[ -n $recording ]]; then
+  name="$(basename "$recording")"
+  "${adb[@]}" push "$recording" "/data/local/tmp/$name" >/dev/null
+  "${adb[@]}" shell "run-as $pkg sh -c 'cp /data/local/tmp/$name files/$name'"
+fi
+"${adb[@]}" shell rm -f /data/local/tmp/freefall.json
+# A fresh process reads the config: leave the app with Back, then start it.
+"${adb[@]}" shell am kill "$pkg" >/dev/null 2>&1 || true
+"${adb[@]}" logcat -c
+"${adb[@]}" shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+echo "started; follow it with: adb -s $serial logcat -s ferrotwin:I | grep 'freefall:'"

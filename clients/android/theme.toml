@@ -1,0 +1,36 @@
+# Freefall's design tokens. Views name these instead of numbers and colors (`padding: lg`,
+# `color: text_secondary`); ferrotwin checks every name when the crate builds. Every section:
+# docs/reference/elements.md, "The theme", in ferrotwin's repository.
+
+[spacing]
+xs = 4
+sm = 8
+md = 12
+lg = 16
+xl = 24
+
+[radius]
+card = 16
+# A pill or a circle.
+round = 9999
+
+# The raw colors. Views can't name these, only the roles below, so re-theming the app is editing
+# this file.
+[palette]
+white = "#FFFFFF"
+teal = { 50 = "#E7F5F1", 100 = "#CBEBE2", 300 = "#6CC7AE", 700 = "#1E6B5A", 800 = "#16574A", 900 = "#0D312A" }
+gray = { 50 = "#F6F7F7", 400 = "#9AA5A1", 600 = "#55615D", 900 = "#141A18" }
+
+# Roles: what each color is for, in light and dark mode (the phone's setting picks one). ferrotwin's
+# own roles become Material's color scheme and iOS's tint, so the platform's controls (Toggle,
+# Button) wear them too.
+[colors]
+primary = { light = "teal.800", dark = "teal.300" }
+on_primary = { light = "white", dark = "teal.900" }
+background = { light = "gray.50", dark = "gray.900" }
+surface = { light = "white", dark = "teal.900" }
+text = { light = "gray.900", dark = "gray.50" }
+text_secondary = { light = "gray.600", dark = "gray.400" }
+border = { light = "teal.100", dark = "teal.700" }
+# The app's own role: a Tag's fill, with `on` the color of the words on it.
+accent = { light = "teal.100", dark = "teal.700", on = "text" }

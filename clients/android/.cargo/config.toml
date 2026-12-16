@@ -1,0 +1,4 @@
+# Cargo fetches ferrotwin with the git CLI, so git's own settings (a proxy, an insteadOf, credentials)
+# apply to it as to any other clone.
+[net]
+git-fetch-with-cli = true

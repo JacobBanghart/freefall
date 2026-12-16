@@ -191,3 +191,9 @@ def test_android_planner_answers_questions_with_done():
     from freefall.brain.prompt import _ANDROID_TEMPLATE
 
     assert 'done "the answer"' in _ANDROID_TEMPLATE
+
+
+def test_android_planner_can_open_apps_with_the_whole_phone():
+    from freefall.brain.prompt import _ANDROID_TEMPLATE
+
+    assert 'open "App name"' in _ANDROID_TEMPLATE and "whole phone" in _ANDROID_TEMPLATE

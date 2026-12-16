@@ -626,11 +626,13 @@ impl<T: Transport> Client<T> {
     }
 
     /// `open "name"`: no input events. A session with a target app opens only
-    /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; the clients
-    /// have no launcher yet, so acting says so instead of acknowledging it.
-    fn open(&self, name: &str) -> Result<Value, String> {
+    /// that app (`Notepad` is `notepad.exe`), unless the client's binding
+    /// stands for any app in front (`Input::opens_any`). Dry-run plans it;
+    /// otherwise the client's launcher runs it, and one without says so.
+    fn open(&mut self, name: &str) -> Result<Value, String> {
         let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
         if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
+            && !self.b.input.opens_any()
             && app(name) != app(target)
         {
             return Err("off_target_app".into());
@@ -638,7 +640,8 @@ impl<T: Transport> Client<T> {
         if self.cfg.mode == Mode::DryRun {
             return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
         }
-        Err("bad_command: this client cannot open apps or folders yet".into())
+        let (via, opened) = self.b.input.open(name)?;
+        Ok(json!({ "via": via, "opened_app": opened }))
     }
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {

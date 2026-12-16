@@ -14,7 +14,7 @@ use freefall_client_core::safety::ConfirmPolicy;
 use freefall_client_core::transport::WsTransport;
 use freefall_client_core::{Client, ClientConfig};
 
-use crate::backends;
+use crate::backends::{self, Reach, Shared};
 use crate::voice::{self, Player};
 
 /// This app, as ferrotwin.toml names it.
@@ -25,8 +25,9 @@ pub const CLIENT_NAME: &str = concat!("freefall-android/", env!("CARGO_PKG_VERSI
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub brain: String,
-    /// The bound app's package, and the name the brain sees for it.
-    pub package: String,
+    /// One app (its package) or the whole phone, and the name the brain
+    /// sees for it.
+    pub reach: Reach,
     pub label: String,
     pub mode: Mode,
     /// `live.start` provider; None: the brain's `live_provider`.
@@ -50,7 +51,7 @@ pub enum Cmd {
     LiveStop,
     /// PCM16 24 kHz mono.
     Audio(Vec<i16>),
-    /// Bring the bound app to the front.
+    /// Bring the bound app (with the whole phone: the last app used) to the front.
     OpenApp,
     /// The user's Stop: Esc twice on a phone. The session then ends.
     Stop,
@@ -87,14 +88,24 @@ pub fn spawn(settings: Settings, ui: impl Fn(Update) + Send + 'static) -> Handle
     Handle { cmds, confirms }
 }
 
-/// After an approval, the bound app comes back to the front before the
-/// action runs (it acts only on the app in front).
-fn come_back(package: &str) {
-    if ferrotwin_apps::launch(package).is_err() {
+/// The app a session works in: the bound one, or with the whole phone the
+/// one last seen in front.
+fn work_app(shared: &Shared) -> Option<String> {
+    match &shared.reach {
+        Reach::App(p) => Some(p.clone()),
+        Reach::Phone => shared.last.borrow().clone(),
+    }
+}
+
+/// After an approval, the app comes back to the front before the action
+/// runs (it acts only on the app in front).
+fn come_back(shared: &Shared) {
+    let Some(package) = work_app(shared) else { return };
+    if ferrotwin_apps::launch(&package).is_err() {
         return;
     }
     let until = Instant::now() + Duration::from_secs(3);
-    while !backends::in_front(package) && Instant::now() < until {
+    while !backends::in_front(&package) && Instant::now() < until {
         thread::sleep(Duration::from_millis(100));
     }
     // The app's open animation moves its elements for a few hundred ms; the
@@ -108,7 +119,7 @@ fn mode_name(m: Mode) -> &'static str {
 
 fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl Fn(Update)) -> Result<(), String> {
     start_log_file();
-    let (b, shared) = backends::backends(&s.package);
+    let (b, shared) = backends::backends(&s.reach);
     let mut cfg = ClientConfig::new(CLIENT_NAME);
     cfg.mode = s.mode;
     cfg.drive_consent = s.mode == Mode::Drive; // the user picked Drive in the app
@@ -140,7 +151,7 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
     )));
     // The bound app comes to the front; frames start once it is there.
     if s.open_app {
-        open(ui, &s.package);
+        bring_forward(ui, &shared);
     }
     let mut last_frame = Instant::now() - Duration::from_secs(5);
     let mut shown_results = 0;
@@ -171,7 +182,7 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                 crate::show_confirm("");
                 say(ui, format!("confirm answered {approved}"));
                 if approved {
-                    come_back(&s.package);
+                    come_back(&shared);
                 }
                 c.answer_confirm(approved)?;
             }
@@ -190,7 +201,7 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                     }
                 }
                 Ok(Cmd::Audio(pcm)) => c.send_audio(&pcm)?,
-                Ok(Cmd::OpenApp) => open(ui, &s.package),
+                Ok(Cmd::OpenApp) => bring_forward(ui, &shared),
                 Ok(Cmd::Stop) => {
                     c.user_stop()?; // denies an open confirmation too
                     if let Some(p) = &player {
@@ -262,10 +273,10 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                 }
                 BrainEvent::TaskUpdated(t) => {
                     say(ui, format!("task {} {}: {}", t.task_id, t.state, t.title));
-                    // Freefall sees only the bound app, and only in front: a task
-                    // started from Freefall's own screen (or by voice) brings it.
-                    if t.state == "active" && !backends::in_front(&s.package) {
-                        open(ui, &s.package);
+                    // Freefall never sees its own screen, and with one app only
+                    // that app: a task started here (or by voice) brings it.
+                    if t.state == "active" {
+                        bring_forward(ui, &shared);
                     }
                 }
                 BrainEvent::Error(e) => say(ui, format!("brain error {}: {}", e.code, e.message)),
@@ -366,10 +377,25 @@ fn log_to_file(line: &str) {
     }
 }
 
-/// Bring the bound app to the front.
-fn open(ui: &impl Fn(Update), package: &str) {
-    if let Err(e) = ferrotwin_apps::launch(package) {
-        say(ui, format!("could not open {package}: {e:?}"));
+/// Put an app Freefall may work in in front, unless one is: the bound app,
+/// or with the whole phone the last app used (none yet: the home screen).
+fn bring_forward(ui: &impl Fn(Update), shared: &Shared) {
+    let ready = match &shared.reach {
+        Reach::App(p) => backends::in_front(p),
+        Reach::Phone => !backends::in_front(APP_ID),
+    };
+    if ready {
+        return;
+    }
+    match work_app(shared) {
+        Some(package) => {
+            if let Err(e) = ferrotwin_apps::launch(&package) {
+                say(ui, format!("could not open {package}: {e:?}"));
+            }
+        }
+        None => {
+            ferrotwin_accessibility::global_action(ferrotwin_accessibility::A11yGlobalAction::Home);
+        }
     }
 }
 

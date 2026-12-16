@@ -855,6 +855,23 @@ fn open_is_planned_in_dry_run_and_never_leaves_the_target() {
 }
 
 #[test]
+fn a_launcher_opens_the_target_and_only_a_whole_phone_binding_opens_others() {
+    let open = |name: &str| json!([{"cmd_id": "c1", "line": format!("open \"{name}\""), "frame_seq": 1, "mode": "background"}]);
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    *h.launcher.borrow_mut() = Some(false);
+    let r = command(&mut brain, &mut c, open("FixtureApp"));
+    assert_eq!(r[0]["observed"], json!({"via": "hid-events", "opened_app": "FixtureApp"}));
+    let r = command(&mut brain, &mut c, open("Instacart"));
+    assert_eq!(r[0]["error"], json!("off_target_app"));
+    // The binding stands for whichever app is in front: any app opens.
+    *h.launcher.borrow_mut() = Some(true);
+    let r = command(&mut brain, &mut c, open("Instacart"));
+    assert_eq!(r[0]["ok"], json!(true));
+    assert_eq!(*h.opened.borrow(), vec!["FixtureApp".to_string(), "Instacart".to_string()]);
+    assert!(h.posted.borrow().is_empty());
+}
+
+#[test]
 fn client_state_never_names_another_app() {
     let (mut c, mut brain, _) = session(Mode::DryRun, true);
     let other = TargetBinding { pid: 7, start_time: 7 };

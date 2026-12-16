@@ -34,7 +34,7 @@ another package or once the package is uninstalled.
 cd clients/android
 mise trust && mise install                     # Rust 1.100.1 with Android targets, JDK 17, SDK, cargo-ndk
 cargo install --locked --git https://github.com/JacobBanghart/ferrotwin \
-  --rev 2bfe529469f3c16c7149ac1b4d5ae62316dd1a16 ferrotwin-cli
+  --rev 0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447 ferrotwin-cli
 cargo test                                     # host tests: tree mapping, gestures, audio
 ferrotwin build android --abis x86_64          # debug APK for the emulator
 ```
@@ -93,8 +93,19 @@ use free-tier API data. Pick a harmless app and start in dry run.
 The app's Permissions card shows accessibility, the microphone and notifications, with a button
 for each one that's missing. Android greys out the accessibility switch for sideloaded apps until
 you allow it under App info › ⋮ › Allow restricted settings. There's no screen-recording or
-overlay permission: Freefall sees the bound app through accessibility, and only while that app is
-in front. With Freefall's own screen in front, the log shows `no frame` and the front windows.
+overlay permission: Freefall sees the app in front through accessibility. With Freefall's own
+screen in front, the log shows `no frame` and the front windows.
+
+"Freefall may use" picks the reach before a session starts:
+
+- **One app:** the package typed below it. Freefall reads, captures and acts in that app alone.
+- **Whole phone:** whatever app is in front, never Freefall's own screen (where Approve and Stop
+  are), the notification shade or the keyboard, which are system windows. Every launcher app is
+  readable, and an app first seen in front (the home screen) joins them. `open "App"` launches an
+  app by its name. Everything Freefall sees goes to the brain's models.
+
+While a session runs, the screen's edge glows green. The glow is an accessibility overlay
+(ferrotwin's `edge_glow`): it takes no touches and is never in a frame or an element table.
 
 Start Live turns on the mic while Freefall is in front, because Android silences a mic started from
 the background. It then brings the bound app forward. What Live hears and says shows in its
@@ -141,8 +152,8 @@ These runs used an Android 16 emulator with no accounts, the free-tier Gemini ke
 - **Typing the token on the phone:** ferrotwin has no masked text field yet, so the token comes
   only from `freefall.json`, pushed over adb.
 - **Keys:** there's no `press enter` (ferrotwin has no IME action yet). Tap the on-screen button.
-- **`open "App"`:** the core still refuses to act on it. The app opens the bound app when the
-  session starts.
+- **`open "App"` with one app:** the core opens only the bound app, by its package name. The app
+  opens it when the session starts.
 - **Takeover:** the user's own touches aren't observed, so they don't interrupt a batch.
 - **Dialog windows:** frames show the app's top window. A dialog that isn't full screen is framed
   with the core's 8 px crop padding, so coordinates on it may be off by up to 8 px. Element lines

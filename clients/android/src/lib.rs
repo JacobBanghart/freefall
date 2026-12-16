@@ -29,6 +29,10 @@ pub mod voice;
 
 use agent::{Cmd, Settings, Update};
 
+/// The edge glow while a session runs (ARGB): the icon's light green.
+const GLOW: u32 = 0xF0_5E_E0_B5;
+use backends::Reach;
+
 uniffi::setup_scaffolding!();
 
 /// The session's channels while one runs.
@@ -212,6 +216,8 @@ ferrotwin::screen! {
         mic_ok: bool,
         notices_ok: bool,
         brain: String,
+        /// What Freefall may use: 0 one app (app_package), 1 the whole phone.
+        reach: u32,
         /// The bound app's package, e.g. com.android.settings.
         app_package: String,
         mode: u32,
@@ -287,13 +293,22 @@ ferrotwin::screen! {
                 self.status = "Turn on Freefall in Settings › Accessibility first".into();
                 return;
             }
-            let package = self.app_package.trim().to_string();
-            let label = ferrotwin_apps::label(&package).unwrap_or_else(|| package.clone());
-            // Android reads and captures only this app (and Freefall's own windows).
-            ferrotwin_accessibility::set_readable(vec![package.clone()]);
+            let (reach, label) = if self.reach == 1 {
+                // Every app the launcher lists; one first seen in front (the home
+                // screen) joins them. Never the system's windows.
+                let apps = ferrotwin_apps::launcher_apps().into_iter().map(|a| a.package_name).collect();
+                ferrotwin_accessibility::set_readable(apps);
+                (Reach::Phone, "the whole phone".to_string())
+            } else {
+                let package = self.app_package.trim().to_string();
+                let label = ferrotwin_apps::label(&package).unwrap_or_else(|| package.clone());
+                // Android reads and captures only this app (and Freefall's own windows).
+                ferrotwin_accessibility::set_readable(vec![package.clone()]);
+                (Reach::App(package), label)
+            };
             let settings = Settings {
                 brain: self.brain.trim().to_string(),
-                package,
+                reach,
                 label,
                 mode: MODES[self.mode.min(2) as usize],
                 live_provider: (!self.provider.is_empty()).then(|| self.provider.clone()),
@@ -304,6 +319,8 @@ ferrotwin::screen! {
             let handle = agent::spawn(settings, |u| HomeModel::shared().update(move |h| h.apply(u)));
             *SESSION.lock().unwrap() = Some(handle);
             self.running = true;
+            // While a session runs, the screen's edge glows: Freefall is at work.
+            ferrotwin_accessibility::edge_glow(Some(GLOW));
             self.log.clear();
         }
 
@@ -403,7 +420,7 @@ ferrotwin::screen! {
                 Card(gap: sm, padding: md) {
                     Text("Permissions", id: "permissions")
                     if accessibility_on {
-                        Text("Accessibility: on. Freefall sees and acts only in the app you choose.", style: caption, id: "accessibility-ok")
+                        Text("Accessibility: on. Freefall sees and acts only where you allow below.", style: caption, id: "accessibility-ok")
                     } else {
                         Button("Turn on accessibility", action: turn_on_accessibility, id: "accessibility")
                         Text("Then pick Freefall and turn it on. If it's greyed out: App info › ⋮ › Allow restricted settings.", style: caption, id: "accessibility-hint")
@@ -418,10 +435,15 @@ ferrotwin::screen! {
                     } else {
                         Button("Allow notifications", action: allow_notices, id: "notices")
                     }
-                    Text("There's no screen-recording permission: Freefall sees the app you choose through accessibility, while that app is in front.", style: caption, id: "no-recording")
+                    Text("There's no screen-recording permission: Freefall sees the app in front through accessibility.", style: caption, id: "no-recording")
                 }
                 TextField(brain, placeholder: "Brain (ws://127.0.0.1:8765/v1/session)", id: "brain")
-                TextField(app_package, placeholder: "App package, e.g. com.android.settings", id: "package")
+                Segmented(bind: reach, options: ["One app", "Whole phone"], label: "Freefall may use", enabled: !running, id: "reach")
+                if reach == 0 {
+                    TextField(app_package, placeholder: "App package, e.g. com.android.settings", id: "package")
+                } else {
+                    Text("Freefall sees and acts in whatever app is in front, and opens apps itself. Never its own screen, the notification shade or the keyboard. What it sees goes to the brain's models.", style: caption, id: "reach-phone")
+                }
                 Segmented(bind: mode, options: ["Dry run", "Background", "Drive"], label: "Mode", id: "mode")
                 Row(gap: sm) {
                     Button("Connect", action: connect, id: "connect")
@@ -495,6 +517,9 @@ impl Home {
         if let Some(v) = s("package") {
             self.app_package = v;
         }
+        if let Some(v) = s("reach") {
+            self.reach = u32::from(v == "phone");
+        }
         if let Some(m) = s("mode").and_then(|m| Mode::parse(&m)) {
             self.mode = MODES.iter().position(|x| *x == m).unwrap_or(0) as u32;
         }
@@ -530,6 +555,7 @@ impl Home {
                 }
             }
             Update::Ended(reason) => {
+                ferrotwin_accessibility::edge_glow(None);
                 self.status = reason;
                 self.running = false;
                 self.live = false;

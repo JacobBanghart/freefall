@@ -61,6 +61,18 @@ pub trait Input {
         mode: Mode,
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String>;
+    /// `open "name"`: launch an app by the name the user sees. Returns
+    /// `observed.via` and the name of the app that opened. Default: no
+    /// launcher.
+    fn open(&mut self, _name: &str) -> Result<(&'static str, String), String> {
+        Err("bad_command: this client cannot open apps or folders yet".into())
+    }
+    /// Whether the session's one binding stands for whichever app is in
+    /// front (Android's whole-phone reach) rather than one app: `open` may
+    /// then launch any app, not only the target's own name.
+    fn opens_any(&self) -> bool {
+        false
+    }
     /// Keys and buttons the agent holds down now (`plan::Held::names`). A
     /// backend that posts system input tracks them, leaves them out of its
     /// "user holds a modifier" check, and lets go of them in `release_all`.

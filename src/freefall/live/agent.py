@@ -74,9 +74,10 @@ def live_prompt(platform: str | None = None) -> str:
 # What a Live model on a phone could not know: it guessed a screen-recording
 # permission, then "Display over other apps", when its frames stopped.
 ANDROID_SIGHT = (
-    "\n\nOn this phone you see one app, the one the user chose in Freefall, and only while it is in front. "
-    "No permission is missing: there is no screen-recording or overlay permission to grant. If you can't "
-    "see the screen, the chosen app isn't in front: ask the user to open it, or start a task, which brings "
+    "\n\nOn this phone you see the app in front, if the user lets Freefall use it: one app they chose, or any "
+    "app when they allow the whole phone. Never Freefall's own screen, the notification shade or the keyboard. "
+    "No permission is missing: there is no screen-recording or overlay permission to grant. If you can't see "
+    "the screen, no app Freefall may use is in front: ask the user to open one, or start a task, which brings "
     "it forward. Never invent settings or permissions."
 )
 

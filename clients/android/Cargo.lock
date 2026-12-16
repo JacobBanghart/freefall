@@ -315,7 +315,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 [[package]]
 name = "ferrotwin"
 version = "0.5.0"
-source = "git+https://github.com/JacobBanghart/ferrotwin?rev=2bfe529469f3c16c7149ac1b4d5ae62316dd1a16#2bfe529469f3c16c7149ac1b4d5ae62316dd1a16"
+source = "git+https://github.com/JacobBanghart/ferrotwin?rev=0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447#0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447"
 dependencies = [
  "android_logger",
  "ferrotwin-macros",
@@ -329,7 +329,7 @@ dependencies = [
 [[package]]
 name = "ferrotwin-accessibility"
 version = "0.5.0"
-source = "git+https://github.com/JacobBanghart/ferrotwin?rev=2bfe529469f3c16c7149ac1b4d5ae62316dd1a16#2bfe529469f3c16c7149ac1b4d5ae62316dd1a16"
+source = "git+https://github.com/JacobBanghart/ferrotwin?rev=0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447#0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447"
 dependencies = [
  "ferrotwin",
  "log",
@@ -339,7 +339,7 @@ dependencies = [
 [[package]]
 name = "ferrotwin-apps"
 version = "0.5.0"
-source = "git+https://github.com/JacobBanghart/ferrotwin?rev=2bfe529469f3c16c7149ac1b4d5ae62316dd1a16#2bfe529469f3c16c7149ac1b4d5ae62316dd1a16"
+source = "git+https://github.com/JacobBanghart/ferrotwin?rev=0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447#0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447"
 dependencies = [
  "uniffi",
 ]
@@ -347,7 +347,7 @@ dependencies = [
 [[package]]
 name = "ferrotwin-dsl"
 version = "0.5.0"
-source = "git+https://github.com/JacobBanghart/ferrotwin?rev=2bfe529469f3c16c7149ac1b4d5ae62316dd1a16#2bfe529469f3c16c7149ac1b4d5ae62316dd1a16"
+source = "git+https://github.com/JacobBanghart/ferrotwin?rev=0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447#0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447"
 dependencies = [
  "heck",
  "naga",
@@ -361,7 +361,7 @@ dependencies = [
 [[package]]
 name = "ferrotwin-http"
 version = "0.5.0"
-source = "git+https://github.com/JacobBanghart/ferrotwin?rev=2bfe529469f3c16c7149ac1b4d5ae62316dd1a16#2bfe529469f3c16c7149ac1b4d5ae62316dd1a16"
+source = "git+https://github.com/JacobBanghart/ferrotwin?rev=0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447#0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447"
 dependencies = [
  "log",
  "uniffi",
@@ -370,7 +370,7 @@ dependencies = [
 [[package]]
 name = "ferrotwin-macros"
 version = "0.5.0"
-source = "git+https://github.com/JacobBanghart/ferrotwin?rev=2bfe529469f3c16c7149ac1b4d5ae62316dd1a16#2bfe529469f3c16c7149ac1b4d5ae62316dd1a16"
+source = "git+https://github.com/JacobBanghart/ferrotwin?rev=0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447#0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447"
 dependencies = [
  "ferrotwin-dsl",
 ]
@@ -378,7 +378,7 @@ dependencies = [
 [[package]]
 name = "ferrotwin-microphone"
 version = "0.5.0"
-source = "git+https://github.com/JacobBanghart/ferrotwin?rev=2bfe529469f3c16c7149ac1b4d5ae62316dd1a16#2bfe529469f3c16c7149ac1b4d5ae62316dd1a16"
+source = "git+https://github.com/JacobBanghart/ferrotwin?rev=0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447#0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447"
 dependencies = [
  "ferrotwin",
  "log",
@@ -388,7 +388,7 @@ dependencies = [
 [[package]]
 name = "ferrotwin-speech"
 version = "0.5.0"
-source = "git+https://github.com/JacobBanghart/ferrotwin?rev=2bfe529469f3c16c7149ac1b4d5ae62316dd1a16#2bfe529469f3c16c7149ac1b4d5ae62316dd1a16"
+source = "git+https://github.com/JacobBanghart/ferrotwin?rev=0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447#0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447"
 dependencies = [
  "ferrotwin",
  "log",

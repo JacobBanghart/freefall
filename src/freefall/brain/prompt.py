@@ -122,6 +122,7 @@ type "text"               (types into the focused field; tap the field first)
 press escape              (Android Back)
 press home                (Android Home)
 press enter               (the keyboard's enter or search key)
+open "App name"           (launch an app by its name, e.g. open "Instacart"; only when the user lets Freefall use the whole phone)
 wait MS                   (max 10000)
 inspect X Y W H           (zoom into a region; you get it next turn)
 say "short reply"         (spoken/printed to the user, keep it brief)
@@ -131,6 +132,7 @@ done "summary"            (the whole task is complete)
 {draw}
 How to work:
 - Start with the single most useful command immediately; speed matters.
+- To use another app, write open "App name" and end the turn; never look for it on the home screen.
 - Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot showing the result.
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog, a new screen).
 - This is a touch screen: there is no mouse pointer, no hover, no right-click menu and no keyboard shortcuts. Tap a field before typing into it.

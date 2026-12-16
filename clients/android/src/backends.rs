@@ -3,13 +3,19 @@
 //! tree for the element table, node actions for background mode, and touch
 //! gestures plus Back and Home for drive mode.
 //!
-//! The session is always bound to one app (Private mode): Android reads and
-//! captures only the readable package (`set_readable`), so there is no
-//! full-screen capture and no other app's pixels or names. Android names an
-//! app by its package, not a pid, so the binding is the package: `pid` is a
-//! hash of the package name and `start_time` is 1 while it is installed (see
-//! [`binding_for`]). A frame from another package, or after the package is
-//! gone, trips the core's frame guard as on the desktop.
+//! The session is always bound (Private mode), to one of two reaches:
+//!
+//! - One app: Android reads and captures only that package (`set_readable`),
+//!   so no other app's pixels or names leave. Android names an app by its
+//!   package, not a pid, so the binding is the package: `pid` is a hash of
+//!   the package name and `start_time` is 1 while it is installed (see
+//!   [`binding_for`]). A frame from another package, or after the package
+//!   is gone, trips the core's frame guard as on the desktop.
+//! - The whole phone: the binding stands for whichever app is in front,
+//!   never Freefall itself (its screen holds Approve and Stop). An app first
+//!   seen in front becomes readable, and `open "App"` launches any app. The
+//!   status bar, the notification shade and the keyboard are system windows:
+//!   they are never captured or read.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -24,6 +30,8 @@ use freefall_client_core::lines::Button;
 use freefall_client_core::plan::PlannedEvent;
 use freefall_client_core::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use freefall_client_core::protocol::{AxElement, DisplayInfo, Mode};
+
+use crate::agent::APP_ID;
 
 /// The frame's longer side, in pixels: a phone's 2400 px screen goes as 1280.
 pub const MAX_LONG_EDGE: u32 = 1280;
@@ -44,13 +52,27 @@ pub fn binding_for(package: &str) -> TargetBinding {
     TargetBinding { pid: h, start_time: 1 }
 }
 
-/// What the backends share: the bound package, and the last frame's scale
+/// What a session may see and act in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reach {
+    /// One app, by package.
+    App(String),
+    /// Whichever app is in front, except Freefall.
+    Phone,
+}
+
+/// The whole phone's binding key: no package has this name.
+const PHONE_KEY: &str = "*whole-phone*";
+
+/// What the backends share: the reach and its binding, the app last seen in
+/// front (where an approved line comes back to), and the last frame's scale
 /// (screen pixels per frame pixel), which turns a `scroll` line's frame
 /// pixels into a swipe on the screen.
 #[derive(Clone)]
 pub struct Shared {
-    pub package: String,
+    pub reach: Reach,
     pub binding: TargetBinding,
+    pub last: Rc<RefCell<Option<String>>>,
     pub scale: Rc<Cell<f64>>,
     /// Element rects (frame pixels) and roles of the last tree read, with the
     /// node each came from: how `act` finds the node the core re-checked.
@@ -67,10 +89,70 @@ struct Located {
     press: Option<u32>,
 }
 
-pub fn backends(package: &str) -> (Backends, Shared) {
+impl Shared {
+    /// The app the session sees and acts in now: the bound one, or with the
+    /// whole phone the app in front, once it is readable. None: nothing.
+    pub fn package(&self) -> Option<String> {
+        match &self.reach {
+            Reach::App(p) => Some(p.clone()),
+            Reach::Phone => {
+                let w = front_app()?;
+                let pkg = w.package_name.filter(|p| p != APP_ID)?;
+                if !w.readable {
+                    allow(&pkg); // the next look reads it
+                    return None;
+                }
+                Some(pkg)
+            }
+        }
+    }
+}
+
+/// The focused app window (an activity or dialog), if any: not the status
+/// bar, the shade or the keyboard, which are system windows.
+fn front_app() -> Option<a11y::A11yWindow> {
+    a11y::windows()
+        .into_iter()
+        .find(|w| w.kind == A11yWindowKind::Application && w.focused)
+}
+
+/// Make `package` readable too (the whole phone's reach).
+pub fn allow(package: &str) {
+    let mut readable = a11y::readable_packages();
+    if !readable.iter().any(|p| p == package) {
+        readable.push(package.to_string());
+        a11y::set_readable(readable);
+    }
+}
+
+/// The app `name` means, from launcher entries (package, label): the label
+/// or package exactly, else a label that starts with it, else one that has
+/// it, the shortest first. Case and spaces at the ends don't count.
+pub fn find_app(apps: &[(String, String)], name: &str) -> Option<(String, String)> {
+    let want = name.trim().to_lowercase();
+    if want.is_empty() {
+        return None;
+    }
+    let pick = |test: &dyn Fn(&str, &str) -> bool| {
+        apps.iter()
+            .filter(|(p, l)| p != APP_ID && test(p, &l.to_lowercase()))
+            .min_by_key(|(_, l)| l.len())
+            .cloned()
+    };
+    pick(&|p, l| l == want || p == want)
+        .or_else(|| pick(&|_, l| l.starts_with(&want)))
+        .or_else(|| pick(&|_, l| l.contains(&want)))
+}
+
+pub fn backends(reach: &Reach) -> (Backends, Shared) {
+    let binding = match reach {
+        Reach::App(p) => binding_for(p),
+        Reach::Phone => binding_for(PHONE_KEY),
+    };
     let shared = Shared {
-        package: package.to_string(),
-        binding: binding_for(package),
+        reach: reach.clone(),
+        binding,
+        last: Rc::new(RefCell::new(None)),
         scale: Rc::new(Cell::new(1.0)),
         nodes: Rc::new(RefCell::new(Vec::new())),
     };
@@ -155,7 +237,8 @@ impl Capture for AndroidCapture {
     /// Only the topmost window of the bound app: the frame is that window's
     /// screenshot, so the capture plan's region is that window.
     fn windows(&self) -> Vec<WindowInfo> {
-        target_windows(&self.0.package)
+        let Some(package) = self.0.package() else { return Vec::new() };
+        target_windows(&package)
             .first()
             .map(|w| WindowInfo {
                 owner: self.0.binding,
@@ -167,7 +250,8 @@ impl Capture for AndroidCapture {
     }
 
     fn grab(&mut self, _display: u32, plan: &CapturePlan) -> Result<Frame, String> {
-        let window = target_windows(&self.0.package)
+        let package = self.0.package().ok_or("no app Freefall may see is in front")?;
+        let window = target_windows(&package)
             .into_iter()
             .next()
             .ok_or("no window of the target app")?;
@@ -184,7 +268,10 @@ impl Capture for AndroidCapture {
         if shot.width > 0 {
             self.0.scale.set(plan.region[2] / shot.width as f64);
         }
-        let owner = (shot.package_name == self.0.package).then_some(self.0.binding);
+        let owner = (shot.package_name == package).then_some(self.0.binding);
+        if owner.is_some() {
+            *self.0.last.borrow_mut() = Some(package);
+        }
         Ok(Frame {
             jpeg: shot.bytes,
             width: shot.width,
@@ -201,8 +288,12 @@ impl ProcessProbe for AndroidProbe {
         if pid != self.0.binding.pid {
             return None;
         }
-        // Still installed: the package is the identity on Android.
-        ferrotwin_apps::installed(&self.0.package).map(|_| self.0.binding.start_time)
+        match &self.0.reach {
+            // Still installed: the package is the identity on Android.
+            Reach::App(p) => ferrotwin_apps::installed(p).map(|_| self.0.binding.start_time),
+            // The phone is always there.
+            Reach::Phone => Some(self.0.binding.start_time),
+        }
     }
 }
 
@@ -338,15 +429,16 @@ impl Accessibility for AndroidAx {
         if target != self.0.binding {
             return Err("not the bound app".into());
         }
+        let package = self.0.package().ok_or("no app Freefall may see is in front")?;
         let mut roots = Vec::new();
         let mut located = Vec::new();
-        for w in target_windows(&self.0.package) {
+        for w in target_windows(&package) {
             let tree = match a11y::tree(w.id) {
                 Ok(t) => t,
                 Err(a11y::A11yError::Gone) => continue,
                 Err(e) => return Err(format!("accessibility: {e}")),
             };
-            if tree.package_name != self.0.package {
+            if tree.package_name != package {
                 continue;
             }
             let (r, flat) = convert(&tree, target, region, frame);
@@ -494,7 +586,8 @@ impl AndroidInput {
     fn scroll_node(&self, x: f32, y: f32, forward: bool) -> Result<(), String> {
         let (x, y) = (x as i32, y as i32);
         let mut best: Option<(i64, bool, u64, u32)> = None; // (area, under the point, tree, node)
-        for w in target_windows(&self.0.package) {
+        let package = self.0.package().unwrap_or_default();
+        for w in target_windows(&package) {
             let Ok(tree) = a11y::tree(w.id) else { continue };
             for (i, n) in tree.nodes.iter().enumerate() {
                 if !n.scrollable || !n.shown || n.bounds.is_empty() {
@@ -526,7 +619,8 @@ impl AndroidInput {
 
     /// Append text to the bound app's focused editable field (SetText).
     fn type_text(&self, text: &str) -> Result<(), String> {
-        for w in target_windows(&self.0.package) {
+        let package = self.0.package().unwrap_or_default();
+        for w in target_windows(&package) {
             let Ok(tree) = a11y::tree(w.id) else { continue };
             if let Some(n) = tree.nodes.iter().find(|n| n.focused && n.editable && n.shown) {
                 if n.password {
@@ -545,7 +639,12 @@ impl AndroidInput {
     }
 
     fn on_target(&self) -> Result<(), String> {
-        if in_front(&self.0.package) {
+        let ok = match &self.0.reach {
+            Reach::App(p) => in_front(p),
+            // Never on Freefall's own screen, the shade or the keyboard.
+            Reach::Phone => self.0.package().is_some_and(|p| in_front(&p)),
+        };
+        if ok {
             Ok(())
         } else {
             Err("off_target_window: the bound app is not in front".into())
@@ -564,6 +663,36 @@ pub fn in_front(package: &str) -> bool {
 impl Input for AndroidInput {
     fn name(&self) -> &'static str {
         "android-accessibility"
+    }
+
+    /// The bound app (one app's reach: the core checked the name), or with
+    /// the whole phone any app the launcher lists, except Freefall.
+    fn open(&mut self, name: &str) -> Result<(&'static str, String), String> {
+        let (package, label) = match &self.0.reach {
+            Reach::App(p) => (p.clone(), ferrotwin_apps::label(p).unwrap_or_else(|| p.clone())),
+            Reach::Phone => {
+                let apps: Vec<(String, String)> = ferrotwin_apps::launcher_apps()
+                    .into_iter()
+                    .map(|a| (a.package_name, a.label))
+                    .collect();
+                let found = find_app(&apps, name).ok_or("open_not_found")?;
+                allow(&found.0);
+                found
+            }
+        };
+        ferrotwin_apps::launch(&package).map_err(|e| format!("bad_command: could not open {label}: {e:?}"))?;
+        let until = std::time::Instant::now() + Duration::from_secs(4);
+        while !in_front(&package) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // The open animation moves the app's elements for a moment.
+        std::thread::sleep(Duration::from_millis(500));
+        *self.0.last.borrow_mut() = Some(package);
+        Ok(("ax-press", label))
+    }
+
+    fn opens_any(&self) -> bool {
+        self.0.reach == Reach::Phone
     }
 
     fn post(
@@ -729,6 +858,31 @@ mod tests {
     fn the_package_is_the_binding() {
         assert_eq!(binding_for("com.example"), binding_for("com.example"));
         assert_ne!(binding_for("com.example"), binding_for("com.example.evil"));
+        assert_ne!(binding_for(PHONE_KEY), binding_for("com.example"));
+    }
+
+    #[test]
+    fn open_finds_an_app_by_its_name_and_never_freefall() {
+        let apps: Vec<(String, String)> = [
+            ("com.instacart.client", "Instacart"),
+            ("com.google.android.keep", "Keep Notes"),
+            ("com.android.settings", "Settings"),
+            ("com.example.settingsplus", "Settings Plus"),
+            (APP_ID, "Freefall"),
+        ]
+        .iter()
+        .map(|(p, l)| (p.to_string(), l.to_string()))
+        .collect();
+        let find = |n: &str| find_app(&apps, n).map(|(p, _)| p);
+        assert_eq!(find(" instacart ").as_deref(), Some("com.instacart.client"));
+        assert_eq!(find("Keep").as_deref(), Some("com.google.android.keep"));
+        assert_eq!(find("notes").as_deref(), Some("com.google.android.keep"));
+        assert_eq!(find("settings").as_deref(), Some("com.android.settings"));
+        assert_eq!(find("com.instacart.client").as_deref(), Some("com.instacart.client"));
+        assert_eq!(find("Freefall"), None);
+        assert_eq!(find(APP_ID), None);
+        assert_eq!(find("Costco"), None);
+        assert_eq!(find(""), None);
     }
 
     #[test]

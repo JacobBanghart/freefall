@@ -1765,7 +1765,7 @@ class Brain:
         first = await self.ring.wait_first(timeout=5.0)
         if first is None:
             if resolve_platform(self.cfg.platform) == "android":
-                return RunResult("error", error="no frames: the chosen app isn't in front on the phone")
+                return RunResult("error", error="no frames: no app Freefall may use is in front on the phone")
             return RunResult("error", error="no frames captured (Screen Recording permission?)")
         utterance = self.transcript[-1] if self.transcript else task
         await self.ground_target(utterance, self.ring.newest() or first)

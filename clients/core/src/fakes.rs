@@ -108,6 +108,10 @@ pub struct FakeInput {
     /// Every release, with what it let go of.
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
     pub fail_after: Rc<RefCell<Option<usize>>>,
+    /// A launcher: `open` records the name and succeeds. None: no launcher.
+    /// `Some(true)`: it opens any app (`opens_any`).
+    pub launcher: Rc<RefCell<Option<bool>>>,
+    pub opened: Rc<RefCell<Vec<String>>>,
 }
 
 impl Input for FakeInput {
@@ -138,6 +142,16 @@ impl Input for FakeInput {
         } else {
             "hid-events"
         })
+    }
+    fn open(&mut self, name: &str) -> Result<(&'static str, String), String> {
+        if self.launcher.borrow().is_none() {
+            return Err("bad_command: this client cannot open apps or folders yet".into());
+        }
+        self.opened.borrow_mut().push(name.to_string());
+        Ok(("hid-events", name.to_string()))
+    }
+    fn opens_any(&self) -> bool {
+        *self.launcher.borrow() == Some(true)
     }
     fn held(&self) -> Vec<String> {
         self.held.borrow().names()
@@ -184,6 +198,8 @@ pub struct FakeHandles {
     pub held: Rc<RefCell<Held>>,
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
     pub fail_after: Rc<RefCell<Option<usize>>>,
+    pub launcher: Rc<RefCell<Option<bool>>>,
+    pub opened: Rc<RefCell<Vec<String>>>,
     pub alive: Rc<RefCell<HashMap<u32, u64>>>,
 }
 
@@ -212,6 +228,8 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         held: input.held.clone(),
         released: input.released.clone(),
         fail_after: input.fail_after.clone(),
+        launcher: input.launcher.clone(),
+        opened: input.opened.clone(),
         alive: probe.alive.clone(),
     };
     (

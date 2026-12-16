@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Install the debug build on an emulator and start a session from a config:
+# Install the debug build on an emulator or a phone (adb) and start a session from a config:
 #
-#   scripts/emulator-run SERIAL CONFIG.json [RECORDING.wav]
+#   scripts/device-run SERIAL CONFIG.json [RECORDING.wav]
 #
 # CONFIG.json becomes the app's files/freefall.json (src/lib.rs, read_config):
 # the brain URL, the bound app's package, the mode, and a request or Live to
 # start on its own. RECORDING.wav (16-bit PCM) is copied beside it for Live
 # on an emulator, whose microphone hears nothing.
 #
-# The brain stays on the computer's loopback: `adb reverse` makes the
-# emulator's 127.0.0.1:8765 the computer's. Use an emulator with no accounts
-# signed in: Live streams the bound app's screen and the audio to the model.
+# A brain on the computer's loopback: `adb reverse` makes the device's
+# 127.0.0.1:8765 the computer's. A brain at the computer's Tailscale address
+# needs "token" in the config (README.md); the config is copied through
+# /data/local/tmp and removed from there. Live streams the bound app's screen
+# and the audio to the model: on an emulator, sign in to no accounts.
 #
 # Never `am force-stop` the app or `--relaunch` it: Android turns its
 # accessibility service off when the app is force-stopped.

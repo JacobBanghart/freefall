@@ -1,11 +1,13 @@
 //! The WebSocket to the brain, and an in-memory pair for tests.
 //!
-//! The skeleton speaks plain `ws://` to a brain on this machine only
-//! (127.0.0.1, ::1 or localhost). A remote brain over `wss://` is a later,
-//! opt-in step.
+//! Plain `ws://` to a brain on this machine (127.0.0.1, ::1 or localhost),
+//! or, with a session token, at a Tailscale address: the tailnet's WireGuard
+//! encrypts the link, and the brain asks for the token in the handshake
+//! (`freefall serve --token-file`). Never a brain on Wi-Fi, a LAN or the
+//! internet.
 
 use std::io::ErrorKind;
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
@@ -29,6 +31,20 @@ pub trait Transport {
 
 /// Parse `ws://HOST:PORT/v1/session` and refuse anything that is not loopback.
 pub fn loopback_addr(url: &str) -> Result<SocketAddr, String> {
+    brain_addr(url, false)
+}
+
+/// A Tailscale address: 100.64.0.0/10 or fd7a:115c:a1e0::/48.
+pub fn is_tailnet(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64,
+        IpAddr::V6(a) => a.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+    }
+}
+
+/// Parse `ws://HOST:PORT/v1/session`: loopback, or a Tailscale address when
+/// the session carries a token (`tailnet`).
+pub fn brain_addr(url: &str, tailnet: bool) -> Result<SocketAddr, String> {
     let rest = url
         .strip_prefix("ws://")
         .ok_or("only ws:// to a local brain is supported")?;
@@ -47,8 +63,18 @@ pub fn loopback_addr(url: &str) -> Result<SocketAddr, String> {
         .map_err(|e| format!("bad brain address: {e}"))?
         .collect();
     let addr = addrs.first().copied().ok_or("bad brain address")?;
-    if !addrs.iter().all(|a| a.ip().is_loopback()) {
-        return Err("the brain must be on this machine (loopback)".into());
+    if addrs.iter().all(|a| a.ip().is_loopback()) {
+        return Ok(addr);
+    }
+    if !tailnet {
+        return Err(
+            "the brain must be on this machine (loopback), or at a Tailscale address with a session token".into(),
+        );
+    }
+    if !addrs.iter().all(|a| is_tailnet(a.ip())) {
+        return Err(
+            "a brain off this machine must be at a Tailscale address (100.64.0.0/10), never on Wi-Fi or a LAN".into(),
+        );
     }
     Ok(addr)
 }
@@ -59,11 +85,34 @@ pub struct WsTransport {
 
 impl WsTransport {
     pub fn connect(url: &str, timeout: Duration) -> Result<Self, String> {
-        let addr = loopback_addr(url)?;
+        Self::connect_with_token(url, None, timeout)
+    }
+
+    /// With a session token the brain may also be at a Tailscale address;
+    /// the token goes in the handshake as `Authorization: Bearer`.
+    pub fn connect_with_token(url: &str, token: Option<&str>, timeout: Duration) -> Result<Self, String> {
+        use tungstenite::client::IntoClientRequest;
+        let token = token.map(str::trim).filter(|t| !t.is_empty());
+        if let Some(t) = token {
+            if !t.chars().all(|c| c.is_ascii_graphic()) {
+                return Err("the session token is one line of visible ASCII".into());
+            }
+        }
+        let addr = brain_addr(url, token.is_some())?;
         let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("cannot reach the brain: {e}"))?;
         stream.set_nodelay(true).ok();
         stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
-        let (ws, _resp) = tungstenite::client::client(url, stream).map_err(|e| format!("handshake failed: {e}"))?;
+        let mut request = url.into_client_request().map_err(|e| format!("bad brain URL: {e}"))?;
+        if let Some(t) = token {
+            let value = format!("Bearer {t}").parse().map_err(|_| "bad session token")?;
+            request.headers_mut().insert("Authorization", value);
+        }
+        let (ws, _resp) = tungstenite::client::client(request, stream).map_err(|e| match e {
+            tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r)) if r.status() == 401 => {
+                "the brain refused the session token".to_string()
+            }
+            e => format!("handshake failed: {e}"),
+        })?;
         Ok(WsTransport { ws })
     }
 }
@@ -141,5 +190,22 @@ mod tests {
         assert!(loopback_addr("ws://127.0.0.1:8765/other").is_err());
         let with_credentials = format!("ws://user{}127.0.0.1:8765/v1/session", '@');
         assert!(loopback_addr(&with_credentials).is_err());
+    }
+
+    #[test]
+    fn a_tailnet_brain_needs_a_token_and_nothing_else_is_remote() {
+        let tailnet = "ws://100.64.0.1:8765/v1/session";
+        assert!(brain_addr(tailnet, false).is_err());
+        assert!(brain_addr(tailnet, true).is_ok());
+        assert!(brain_addr("ws://[fd7a:115c:a1e0::5]:8765/v1/session", true).is_ok());
+        assert!(brain_addr("ws://127.0.0.1:8765/v1/session", true).is_ok());
+        for lan in ["10.0.0.2", "192.168.1.20", "100.128.0.1", "8.8.8.8"] {
+            assert!(
+                brain_addr(&format!("ws://{lan}:8765/v1/session"), true).is_err(),
+                "{lan}"
+            );
+        }
+        assert!(is_tailnet("100.127.255.255".parse().unwrap()));
+        assert!(!is_tailnet("100.63.0.1".parse().unwrap()));
     }
 }

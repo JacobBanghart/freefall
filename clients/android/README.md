@@ -43,7 +43,7 @@ Use an emulator with no accounts signed in, because Live streams the app's scree
 model. Start the brain on the computer's loopback (`freefall serve`, default `127.0.0.1:8765`). Then:
 
 ```sh
-scripts/emulator-run emulator-5554 config.json [request.wav]
+scripts/device-run emulator-5554 config.json [request.wav]
 ```
 
 The script installs the APK, turns on the accessibility service and makes the floating button
@@ -65,6 +65,29 @@ agent's replies come from the Live model. Watch it with
 
 Never `am force-stop` the app: Android turns its accessibility service off when you do.
 
+## A real phone, over Tailscale
+
+The session socket carries the screen, the microphone and the commands, so the brain leaves
+loopback only like this:
+
+- It listens only on the computer's Tailscale address. The tailnet's WireGuard encrypts the plain
+  `ws://`. `freefall serve` refuses `0.0.0.0`, LAN addresses and anything else.
+- Every handshake must carry the session token (`Authorization: Bearer`). Without it the brain
+  answers 401. The client refuses an off-machine brain unless it has a token and the address is a
+  Tailscale one.
+
+```sh
+freefall serve --host "$(tailscale ip -4)" --token-file ~/.freefall/session-token   # made 0600 if missing
+ferrotwin build android --abis arm64-v8a
+scripts/device-run SERIAL phone.json      # adb over USB or wireless debugging
+```
+
+`phone.json` has `"brain": "ws://<tailscale ip>:8765/v1/session"` and `"token"`, the file's one line.
+Keep the file private and delete it after the push. The phone must be on the same tailnet.
+
+On a phone with your accounts, Live sends the bound app's screen and your voice to Google. Google may
+use free-tier API data. Pick a harmless app and start in dry run.
+
 ## Tested on the emulator
 
 These runs used an Android 16 emulator with no accounts, the free-tier Gemini key, the planner
@@ -83,13 +106,15 @@ These runs used an Android 16 emulator with no accounts, the free-tier Gemini ke
 - **Confirmation:** for "open the passwords and accounts settings", the gate asked before pressing
   "Passwords, passkeys & accounts". Freefall came forward, Approve let the press run, and the task
   finished. A prompt left unanswered was denied after 60 s, and the task stopped.
+- **Token:** with the brain on the tailnet address, the app without a token refused to connect.
+  With a wrong token the brain answered 401. With the right one, the session ran.
 - **Stop:** tapping the floating accessibility button after the first press of a multi-step task
   showed `stopped by you`, and nothing more ran.
 
 ## Not done yet
 
-- **Remote brain:** the session socket has no auth, so the brain stays on loopback. A phone on the
-  tailnet needs a token (and `wss://`) first.
+- **Typing the token on the phone:** ferrotwin has no masked text field yet, so the token comes
+  only from `freefall.json`, pushed over adb.
 - **Keys:** there's no `press enter` (ferrotwin has no IME action yet). Tap the on-screen button.
 - **`open "App"`:** the core still refuses to act on it. The app opens the bound app when the
   session starts.

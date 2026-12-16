@@ -62,7 +62,10 @@ on one side and not here fails the tests.
   that draws clears its drawings on one Esc and says so (`draw.event` cleared).
 - Drawings never post input and are never drawn over a password field.
 - A client without UI denies every `confirm.request`.
-- The brain listens on loopback only unless the user opts into a remote brain.
+- The brain listens on loopback only unless the user opts into a remote brain. A remote brain
+  (`freefall serve --token-file`) listens only on a Tailscale address and requires
+  `Authorization: Bearer <token>` in the handshake (401 without it). A client sends the token, and
+  refuses an off-machine brain without one or at any other address.
 
 ## Saved routines
 

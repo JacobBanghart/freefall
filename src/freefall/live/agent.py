@@ -53,6 +53,7 @@ Tools:
 
 If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word."""
 
+
 def live_prompt(platform: str | None = None) -> str:
     """LIVE_PROMPT for the client's OS (session.create `platform`). Android
     is a phone: taps and swipes, Back is `press escape`, no shortcuts."""
@@ -63,12 +64,11 @@ def live_prompt(platform: str | None = None) -> str:
     out = LIVE_PROMPT.replace(f"on the user's {host}.", "on the user's Android phone.")
     out = out.replace(f"press {key}+a       wait 300", "press escape (Back)  wait 300")
     out = out.replace(
-        "@\"target\" is a short description",
-        "click taps and scroll swipes. @\"target\" is a short description",
+        '@"target" is a short description',
+        'click taps and scroll swipes. @"target" is a short description',
     )
     out = out.replace("Esc clears them.", "they clear on their own.")
     return out
-
 
 
 TOOLS = [

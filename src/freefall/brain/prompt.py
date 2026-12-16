@@ -284,9 +284,11 @@ def _guide_prompt(platform: str, draw: bool = True) -> str:
     if platform == "macos":
         return prompt
     if platform == "android":
-        return prompt.replace("things on their Mac", "things on their Android phone").replace(
-            "operate the computer", "operate the phone"
-        ).replace("the user does the clicking and typing", "the user does the tapping and typing")
+        return (
+            prompt.replace("things on their Mac", "things on their Android phone")
+            .replace("operate the computer", "operate the phone")
+            .replace("the user does the clicking and typing", "the user does the tapping and typing")
+        )
     return prompt.replace("things on their Mac", f"things on their {PLATFORM_NAMES[platform]} computer")
 
 

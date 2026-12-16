@@ -147,7 +147,12 @@ def test_a_windows_session_plans_ctrl_end_to_end(monkeypatch):
 def test_android_prompts_are_touch_not_keyboard():
     p = system_prompt(platform="android", draw=False)
     assert "operates an Android phone" in p
-    for touch in ("(tap)", "click X Y right           (long press)", "press escape              (Android Back)", "press home"):
+    for touch in (
+        "(tap)",
+        "click X Y right           (long press)",
+        "press escape              (Android Back)",
+        "press home",
+    ):
         assert touch in p, touch
     for desk in ("cmd+", "ctrl+", "alt+tab", "Spotlight", "computer"):
         assert desk not in p, desk

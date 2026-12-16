@@ -7,6 +7,7 @@ user profile's ACLs, and every request must carry that token.
 """
 
 import asyncio
+from http import HTTPStatus
 import hmac
 import json
 import logging
@@ -20,6 +21,7 @@ from pathlib import Path
 from websockets.asyncio.server import serve as listen
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
 
+from .access import authorized
 from .dispatch import DryRunOnly, MissingKey
 from .session import Session
 
@@ -180,10 +182,26 @@ def ws_logger() -> logging.Logger:
     return log
 
 
-async def serve(host, port, cfg):
+async def serve(host, port, cfg, token=None):
+    """`token`: every handshake must carry it (server/access.py); None, as
+    on loopback by default: no check."""
     hub = Hub(cfg)
     path = socket_path(port)
-    async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
+
+    def check_token(connection, request):
+        if token is not None and not authorized(request.headers.get("Authorization"), token):
+            return connection.respond(HTTPStatus.UNAUTHORIZED, "session token required\n")
+        return None
+
+    async with listen(
+        hub.websocket,
+        host,
+        port,
+        max_size=8 << 20,
+        origins=[None],
+        logger=ws_logger(),
+        process_request=check_token,
+    ):
         if sys.platform == "win32":
             control = await _start_windows_control(hub, path)
         else:

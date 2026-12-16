@@ -33,6 +33,9 @@ pub struct Settings {
     pub live_provider: Option<String>,
     /// Live answers aloud (`live.start` speak); off: transcripts only.
     pub speak: bool,
+    /// The brain's session token (`freefall serve --token-file`): needed for
+    /// a brain at a Tailscale address. Never shown or logged.
+    pub token: Option<String>,
 }
 
 /// What the UI sends the session.
@@ -110,7 +113,7 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
         name: s.label.clone(),
     };
     ui(Update::Status(format!("Connecting to {}", s.brain)));
-    let t = WsTransport::connect(&s.brain, Duration::from_secs(5))?;
+    let t = WsTransport::connect_with_token(&s.brain, s.token.as_deref(), Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, b);
     let created = c.start(Duration::from_secs(5))?;
     say(

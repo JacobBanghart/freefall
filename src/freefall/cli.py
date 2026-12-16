@@ -1329,6 +1329,12 @@ def build_parser() -> argparse.ArgumentParser:
         serve.add_argument("--" + key)
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
+    serve.add_argument(
+        "--token-file",
+        metavar="PATH",
+        help="require this session token (made, 0600, when the file is missing); needed for a --host off loopback, "
+        "which must be this machine's Tailscale address",
+    )
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
     serve.set_defaults(func=cmd_serve)
     speech = sub.add_parser("speech-model", help="on-device speech-to-text: download, check or remove the model")
@@ -1553,6 +1559,19 @@ def exit_with_app(stdin=None) -> None:
 def cmd_serve(args):
     from .server import serve
 
+    from .server.access import check_host, load_token
+
+    token = None
+    try:
+        if getattr(args, "token_file", None):
+            token, made = load_token(Path(args.token_file))
+            print(
+                f"session token: {'made in' if made else 'from'} {args.token_file} (every session needs it)", flush=True
+            )
+        check_host(args.host, token)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     cfg = _config_from_args(args)
     if getattr(args, "runs_dir", None):
         cfg.log_sessions = True
@@ -1584,7 +1603,7 @@ def cmd_serve(args):
         flush=True,
     )
     try:
-        asyncio.run(serve(args.host, args.port, cfg))
+        asyncio.run(serve(args.host, args.port, cfg, token))
     except OSError as exc:
         # 48 on macOS, 98 on Linux; Windows sockets report WSAEADDRINUSE (10048).
         if exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):

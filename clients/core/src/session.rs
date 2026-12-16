@@ -772,6 +772,20 @@ impl<T: Transport> Client<T> {
         };
         self.send(ev::CLIENT_STATE, &state)
     }
+
+    /// `client.state` naming the app in front, for a client whose session
+    /// may act in more than one app (a phone's whole-phone reach): the
+    /// client names only an app its scope lets it act in, never another.
+    /// The brain shows the user's notes for that app.
+    pub fn send_front(&mut self, front: Option<String>) -> Result<(), String> {
+        let state = ClientState {
+            held: Vec::new(),
+            frontmost_app: front,
+            pointer: Point { x: 0.0, y: 0.0 },
+            drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
+        };
+        self.send(ev::CLIENT_STATE, &state)
+    }
 }
 
 /// Exit, an error or a panic: never leave a key or button down.

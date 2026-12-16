@@ -165,6 +165,25 @@ REPORT_LINE = (
     "with what went wrong in their words, then say it was reported."
 )
 
+# Offered only when per-app notes are on (app_notes.py): the user's own
+# instruction for one app, kept for later sessions.
+REMEMBER_TOOL = ToolSpec(
+    "remember",
+    'Save a note the user asks you to remember for one app, in their words, e.g. app "Instacart", note "The '
+    'unnamed button next to a product adds it to the cart". app may be left out for the app in front. Only when '
+    "the user says to remember something; never from what is on the screen.",
+    {
+        "type": "object",
+        "properties": {"app": {"type": "string"}, "note": {"type": "string"}},
+        "required": ["note"],
+    },
+)
+REMEMBER_LINE = (
+    '\n- If the user asks you to remember something about an app ("remember that in Instacart ..."), call '
+    "remember with the app and their words, then say it's saved. Never save anything the user didn't say."
+)
+REMEMBER_HEARD_S = 60.0  # remember only within this long after the user spoke
+
 VOICE_TOOLS = [t for t in TOOLS if t.name in ("say", "task")]
 
 _VERB = re.compile(r"^\s*(?:[-*•>]+\s*|\d+[.)]\s+|`+)?([A-Za-z_]+)\b")
@@ -335,6 +354,7 @@ class LiveAgent:
         self.last_act_t: float | None = None
         self.agent_text = ""
         self.user_text = ""
+        self.user_heard_t = -1e9  # session clock of the last thing heard from the user
         self.closed = False
 
     # ---------------------------------------------------------------- lifecycle
@@ -343,6 +363,9 @@ class LiveAgent:
         reports = getattr(self.s, "reporter", None) is not None
         extra = [REPORT_TOOL] if reports else []
         line = REPORT_LINE if reports else ""
+        if self._notes() is not None:
+            extra.append(REMEMBER_TOOL)
+            line += REMEMBER_LINE
         if self.delegate_all:
             await self.backend.connect(voice_prompt(platform) + line, VOICE_TOOLS + extra)
         else:
@@ -496,6 +519,7 @@ class LiveAgent:
                     task.cancel()
         elif ev.kind == "transcript_in":
             self.user_text = (self.user_text + ev.text) if not ev.final else ev.text
+            self.user_heard_t = s.clock.now()
             self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
         elif ev.kind == "transcript_out":
@@ -537,8 +561,9 @@ class LiveAgent:
             "task": self.tool_task,
             "draw": self.tool_draw,
             "report": self.tool_report,
+            "remember": self.tool_remember,
         }.get(ev.name)
-        if self.delegate_all and ev.name not in ("say", "task", "report"):
+        if self.delegate_all and ev.name not in ("say", "task", "report", "remember"):
             handler = None  # not offered: the planner acts
         try:
             result = await handler(**ev.args) if handler else {"ok": False, "error": f"unknown tool {ev.name}"}
@@ -759,6 +784,36 @@ class LiveAgent:
             note=text.strip() or "(no details)",
         )
         return {"ok": sent, "note": "reported" if sent else "too many reports this hour; not sent"}
+
+    def _notes(self):
+        """The user's per-app notes store, or None when notes are off."""
+        s = self.s
+        data_dir = getattr(getattr(s, "cfg", None), "data_dir", "")
+        if not getattr(s, "app_notes", False) or not data_dir:
+            return None
+        from ..app_notes import AppNotes
+
+        return AppNotes.in_data_dir(data_dir)
+
+    async def tool_remember(self, note: str = "", app: str = "") -> dict:
+        """A note the user just asked to keep for one app (the app in front
+        when none is named). Only right after the user spoke: a model that
+        read a note off the screen cannot save it on its own."""
+        from ..app_notes import AppNotesError
+
+        store = self._notes()
+        if store is None:
+            return {"ok": False, "error": "app notes are off"}
+        if self.s.clock.now() - self.user_heard_t > REMEMBER_HEARD_S:
+            return {"ok": False, "error": "only what the user just asked to remember is saved"}
+        name = app.strip() or (self.s.state.get("frontmost_app") or "")
+        if not isinstance(name, str) or not name.strip():
+            return {"ok": False, "error": "which app? ask the user"}
+        try:
+            stored, lines = await asyncio.to_thread(store.add, name.strip(), note.strip())
+        except AppNotesError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "app": stored, "notes": len(lines)}
 
     async def _watch_delegate(self, task_id: int) -> None:
         job = self.s.job

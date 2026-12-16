@@ -319,8 +319,8 @@ class WireSink(Executor):
 RECOVERY_HINTS = {
     "no_target_app": 'no app is receiving input yet. Write open "App name" for the app you need, or click '
     "inside one of its windows first; system-wide shortcuts such as Spotlight do not work here.",
-    "open_not_found": "no app or folder has that name on this computer. Use the exact app name, or do the job "
-    "in an app that is already open.",
+    "open_not_found": "no app or folder has that name on this device. Use the exact app name (a close match "
+    "the client names, if it is the app you mean), or do the job in an app that is already open.",
     "off_target_app": "this session is limited to one app, so another app or a folder cannot be opened. Do the "
     "task inside the shared app, or tell the user with say what you need them to share.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
@@ -340,11 +340,24 @@ def _cmd_serial(cmd_id) -> int:
     return 0
 
 
+# Refusals that ran nothing at all, so the planner may try again in Drive
+# mode too: an app name that was not found opened nothing.
+RECOVER_IN_ANY_MODE = {"open_not_found"}
+
+
 def recoverable(error, mode):
-    """The planner hint for a client refusal it may recover from, else None."""
-    if not isinstance(error, str) or mode not in ("background", "dry-run"):
+    """The planner hint for a client refusal it may recover from, else None.
+    For open_not_found the client's own words come first: the app names
+    closest to the one asked for (untrusted, short)."""
+    if not isinstance(error, str):
         return None
-    return RECOVERY_HINTS.get(error.split(":")[0].strip())
+    code, _, detail = error.partition(":")
+    code = code.strip()
+    if mode not in ("background", "dry-run") and code not in RECOVER_IN_ANY_MODE:
+        return None
+    hint = RECOVERY_HINTS.get(code)
+    detail = " ".join((_clean_text(detail) or "").split())[:200] if code == "open_not_found" else ""
+    return f"{detail.rstrip('.')}. {hint}" if hint and detail else hint
 
 
 def client_to_session(at, frame):
@@ -375,8 +388,13 @@ class SessionBrain(Brain):
 
     def notes_app(self):
         """The target app when the session has one (input goes only there),
-        else the app the client reports in front."""
-        return self.executor.s.target_app or self.frontmost_app()
+        else the app the client reports in front. On a phone the reported
+        app comes first: the phone names only an app its reach lets it act
+        in, and with the whole phone the target is only "the whole phone"."""
+        s = self.executor.s
+        if getattr(s, "platform", None) == "android":
+            return self.frontmost_app() or s.target_app
+        return s.target_app or self.frontmost_app()
 
     def _note_focus_moved(self):
         # Kept on the session, not this brain: each task (and each Insert)

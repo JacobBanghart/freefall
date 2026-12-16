@@ -123,6 +123,12 @@ the lines you had to approve and the run record's path. For a T3 Code thread who
 Freefall, use `report_cmd = ["t3", "thread", "send", "THREAD_ID", "-"]`. Reports include what you
 asked for and what was typed, so send them only to something of your own.
 
+Per-app notes (`freefall notes add Instacart "..."`) work on the phone too: it tells the brain
+which app is in front, and the planner gets that app's notes. With notes on, Live also saves one
+when you say "remember that in Instacart ..." (or with no app named, for the app in front). It saves
+only within a minute of hearing you, never from what's on the screen. When `open "App"` finds no
+such app, the phone answers with the closest names and the planner tries again, in Drive too.
+
 ## Tested on a phone
 
 These runs used a Pixel 11 Pro on Android 17, paired over Tailscale, with the brain on the devbox's

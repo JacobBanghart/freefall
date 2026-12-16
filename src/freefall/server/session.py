@@ -858,6 +858,8 @@ class Session:
         # only; the planner sees the app through the screenshot and the
         # element table. drive_consent is not the planner's business either.
         state_hint = {k: v for k, v in self.state.items() if k not in ("ax_focus", "drive_consent")}
+        if self.platform == "android":
+            state_hint.pop("pointer", None)  # a touch screen has none; the phone sends 0,0
         if state_hint:
             b.hints.append("Client state (untrusted): " + json.dumps(state_hint)[:1024])
         if planning and self.memory:

@@ -173,7 +173,19 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
     let mut played_at = 0u64;
     let mut reply_from = 0u64;
     let mut voice_tick = Instant::now();
+    // The app in front, as last told to the brain (its notes for that app).
+    let mut front: Option<String> = None;
+    let mut front_tick = Instant::now() - Duration::from_secs(5);
     loop {
+        if front_tick.elapsed() >= Duration::from_secs(1) {
+            front_tick = Instant::now();
+            let now = shared.front_label();
+            if now != front {
+                say(ui, format!("in front: {}", now.as_deref().unwrap_or("no app Freefall may use")));
+                c.send_front(now.clone())?;
+                front = now;
+            }
+        }
         if let Some(until) = asking {
             let answer = match confirms.try_recv() {
                 Ok(a) => Some(a),

@@ -121,3 +121,42 @@ def test_live_offers_report_only_when_reports_are_on_and_sends_the_users_words(t
     assert result == {"ok": True, "note": "reported"}
     (text,) = sent(out)
     assert "User says: it tapped the wrong item" in text and "Task: open Instacart" in text
+
+
+def test_a_missed_open_recovers_in_drive_mode_with_the_phones_closest_names():
+    from freefall.server.dispatch import recoverable
+
+    hint = recoverable('open_not_found: no app named "Google Keep"; closest: Keep Notes, Google', "drive")
+    assert hint.startswith('no app named "Google Keep"; closest: Keep Notes, Google. no app or folder')
+    assert recoverable("open_not_found", "drive").startswith("no app or folder has that name")
+    assert recoverable("off_target_element", "drive") is None  # other refusals still stop a Drive task
+    assert recoverable("off_target_element", "background")
+
+
+def test_live_remembers_a_note_the_user_just_said_for_the_app_in_front(tmp_path):
+    async def run():
+        s = Session(
+            Config(provider="fake:scripted", decider="local", live_provider="fake:fixture", data_dir=str(tmp_path))
+        )
+        s.state["frontmost_app"] = "Instacart"
+        backend = FakeLiveBackend()
+        agent = LiveAgent(s, backend, None, None, delegate_all=True)
+        await agent.start()
+        await agent.close()
+        args = {"note": "The unnamed button next to a product adds it to the cart"}
+        too_early = await agent.tool_remember(**args)  # nothing heard from the user yet
+        await agent._on_event(LiveEvent("transcript_in", text="remember that in Instacart...", final=True))
+        saved = await agent.tool_remember(**args)
+        await s.close()
+        return backend, too_early, saved
+
+    backend, too_early, saved = asyncio.run(run())
+    assert "remember" in backend.tools and "call remember" in backend.system
+    assert too_early["ok"] is False
+    assert saved == {"ok": True, "app": "Instacart", "notes": 1}
+    from freefall.app_notes import AppNotes
+
+    assert AppNotes.in_data_dir(tmp_path).for_app("instacart") == (
+        "Instacart",
+        ["The unnamed button next to a product adds it to the cart"],
+    )

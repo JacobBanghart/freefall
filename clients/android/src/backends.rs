@@ -108,6 +108,19 @@ impl Shared {
     }
 }
 
+impl Shared {
+    /// The name of the app the session may act in when it is in front:
+    /// the bound app's label, or with the whole phone the front app's (never
+    /// Freefall's). The brain shows the user's notes for it.
+    pub fn front_label(&self) -> Option<String> {
+        let package = match &self.reach {
+            Reach::App(p) => in_front(p).then(|| p.clone())?,
+            Reach::Phone => self.package()?,
+        };
+        Some(ferrotwin_apps::label(&package).unwrap_or(package))
+    }
+}
+
 /// The focused app window (an activity or dialog), if any: not the status
 /// bar, the shade or the keyboard, which are system windows.
 fn front_app() -> Option<a11y::A11yWindow> {
@@ -153,6 +166,25 @@ pub fn find_app(apps: &[(String, String)], name: &str) -> Option<(String, String
                 .then(|| pick(&|p, l| words.iter().all(|w| l.contains(w) || p.split('.').any(|s| s == *w))))
                 .flatten()
         })
+}
+
+/// The launcher labels closest to `name` (at most three, best first), for
+/// the planner to try when nothing matches: labels sharing the most letter
+/// pairs with it. Never Freefall.
+pub fn closest_apps(apps: &[(String, String)], name: &str) -> Vec<String> {
+    fn pairs(s: &str) -> std::collections::HashSet<(char, char)> {
+        let c: Vec<char> = s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+        c.windows(2).map(|w| (w[0], w[1])).collect()
+    }
+    let want = pairs(name);
+    let mut scored: Vec<(usize, &String)> = apps
+        .iter()
+        .filter(|(p, _)| p != APP_ID)
+        .map(|(_, l)| (pairs(l).intersection(&want).count(), l))
+        .filter(|(n, _)| *n > 0)
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.len().cmp(&b.1.len())));
+    scored.into_iter().take(3).map(|(_, l)| l.clone()).collect()
 }
 
 pub fn backends(reach: &Reach) -> (Backends, Shared) {
@@ -743,7 +775,14 @@ impl Input for AndroidInput {
                     .into_iter()
                     .map(|a| (a.package_name, a.label))
                     .collect();
-                let found = find_app(&apps, name).ok_or("open_not_found")?;
+                let found = find_app(&apps, name).ok_or_else(|| {
+                    let near = closest_apps(&apps, name);
+                    if near.is_empty() {
+                        format!("open_not_found: no app named \"{name}\" on the phone")
+                    } else {
+                        format!("open_not_found: no app named \"{name}\"; closest: {}", near.join(", "))
+                    }
+                })?;
                 allow(&found.0);
                 found
             }
@@ -952,6 +991,10 @@ mod tests {
         assert_eq!(find("Google Keep").as_deref(), Some("com.google.android.keep"));
         assert_eq!(find("the Instacart app").as_deref(), Some("com.instacart.client"));
         assert_eq!(find("Google"), None);
+        assert_eq!(closest_apps(&apps, "Settngs")[0], "Settings");
+        assert_eq!(closest_apps(&apps, "Kep notes app")[0], "Keep Notes");
+        assert!(!closest_apps(&apps, "Freefall").contains(&"Freefall".to_string()));
+        assert!(closest_apps(&apps, "zzz").is_empty());
         assert_eq!(find("settings").as_deref(), Some("com.android.settings"));
         assert_eq!(find("com.instacart.client").as_deref(), Some("com.instacart.client"));
         assert_eq!(find("Freefall"), None);

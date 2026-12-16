@@ -218,6 +218,20 @@ def test_session_uses_the_target_app_before_the_reported_front_app(tmp_path):
         s.tasks.close()
 
 
+def test_a_phone_uses_the_app_it_reports_in_front(tmp_path):
+    # With the whole phone the target is only "the whole phone": the phone
+    # names the app in front (one its reach may act in), and its notes apply.
+    s = session(tmp_path)
+    try:
+        b = s.brain()
+        s.platform, s.target_app = "android", "the whole phone"
+        assert b.notes_app() == "the whole phone"
+        s.state["frontmost_app"] = "Instacart"
+        assert b.notes_app() == "Instacart"
+    finally:
+        s.tasks.close()
+
+
 def test_notes_off_in_the_config_sends_none(tmp_path):
     s = session(tmp_path, app_notes=False)
     try:

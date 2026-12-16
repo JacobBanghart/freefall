@@ -30,3 +30,19 @@ def test_local_decider_judges_element_lines_by_their_target():
         # A pixel tap names no target, so the task still decides.
         assert verdict(gate, "click 10 10").action == "confirm"
         assert verdict(gate, "click 10 10", "Task: turn on dark theme").action == "allow"
+
+
+SHOPPING = "Task: open Instacart and add the items on my list to the cart"
+
+
+def test_android_typing_a_phrase_asks_nothing_but_checkout_still_asks():
+    # On Android `type` sets the focused text field's text: a space in it
+    # presses nothing, so "Toilet paper" in a search field needs no question.
+    gate = SafetyGate(LocalDecider(), platform="android")
+    assert asyncio.run(gate.check(parse_line('type "Toilet paper"'), None, SHOPPING)).action == "allow"
+    # On a computer a space can press a focused button: that still asks.
+    mac = SafetyGate(LocalDecider(), platform="macos")
+    assert asyncio.run(mac.check(parse_line('type "Toilet paper"'), None, SHOPPING)).action == "confirm"
+    for title, action in (("Add to cart", "allow"), ("Checkout", "confirm"), ("Place order", "confirm")):
+        t = parse_table(payload(dict(n=1, role="AXButton", title=title, x=2, y=40, w=200, h=20)))
+        assert asyncio.run(gate.check(parse_line("press #1", elements=t), None, SHOPPING)).action == action, title

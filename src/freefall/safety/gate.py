@@ -294,11 +294,16 @@ def has_line_break(text: str) -> bool:
     return any(ch in LINE_BREAKS for ch in text)
 
 
-def presses_focus(cmd: Command) -> bool:
+def presses_focus(cmd: Command, platform: str | None = None) -> bool:
     """Space or Return reaching whatever has focus: `press`/`hold` of the
-    key, or typed text with a space or a line break in it."""
+    key, or typed text with a space or a line break in it. On Android typed
+    text is the focused text field's new contents (accessibility SetText;
+    the client refuses when no text field has focus), never key presses, so
+    a space in it presses nothing."""
     if is_focus_key(cmd):
         return True
+    if platform == "android":
+        return False
     return cmd.verb in TEXT_VERBS and (" " in cmd.args["text"] or has_line_break(cmd.args["text"]))
 
 
@@ -795,9 +800,20 @@ class SafetyGate:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
             score, ms, backend = await self.risk(cmd, frame, context, under, targets)
             floor = self.floor(cmd, under, targets)
-            if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
+            if (
+                not floor
+                and presses_focus(cmd, self.platform)
+                and not command_element(cmd)
+                and not targets
+                and not under
+            ):
                 floor = "the focused element is unknown"
-            if not floor and cmd.verb in TEXT_VERBS and _tab_then_press(cmd.args["text"]):
+            if (
+                not floor
+                and cmd.verb in TEXT_VERBS
+                and self.platform != "android"
+                and _tab_then_press(cmd.args["text"])
+            ):
                 # Tab moves focus mid-text; the space or line break after it
                 # presses whatever took focus.
                 floor = "the focused element is unknown"

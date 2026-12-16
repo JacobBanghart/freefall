@@ -88,6 +88,12 @@ Keep the file private and delete it after the push. The phone must be on the sam
 On a phone with your accounts, Live sends the bound app's screen and your voice to Google. Google may
 use free-tier API data. Pick a harmless app and start in dry run.
 
+## Tested on a phone
+
+These runs used a Pixel 11 Pro on Android 17, paired over Tailscale, with the brain on the devbox's
+tailnet address and a token. In dry run, for "what's on this screen, and how would I turn on dark
+theme?", Gemini described the open Wireless debugging page and answered without acting.
+
 ## Tested on the emulator
 
 These runs used an Android 16 emulator with no accounts, the free-tier Gemini key, the planner

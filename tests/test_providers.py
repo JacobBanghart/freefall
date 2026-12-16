@@ -438,3 +438,27 @@ def test_anthropic_reports_invalid_text_delta_as_a_provider_error(mock, monkeypa
     with pytest.raises(ProviderError, match="invalid content block delta"):
         collect(provider, images=())
     assert provider.timing.done_at is None
+
+
+def test_anthropic_sends_effort_and_reports_a_turn_spent_thinking(mock, monkeypatch):
+    seen = mock(
+        lambda r: sse(
+            [
+                {"type": "message_start", "message": {"usage": {"input_tokens": 12}}},
+                {"type": "message_delta", "delta": {"stop_reason": "max_tokens"}, "usage": {"output_tokens": 50}},
+                {"type": "message_stop"},
+            ]
+        )
+    )
+    cfg = cfg_with(monkeypatch, ANTHROPIC_API_KEY="fake-test-key")
+    cfg.anthropic_effort = "low"
+    provider = get_provider("anthropic:test-model", cfg)
+    with pytest.raises(ProviderError, match="used all 50 tokens thinking"):
+        collect(provider, images=())
+    assert json.loads(seen[0].content)["output_config"] == {"effort": "low"}
+
+
+def test_anthropic_leaves_effort_out_by_default(mock, monkeypatch):
+    seen = mock(lambda r: sse([{"type": "message_stop"}]))
+    collect(get_provider("anthropic:test-model", cfg_with(monkeypatch, ANTHROPIC_API_KEY="k")), images=())
+    assert "output_config" not in json.loads(seen[0].content)

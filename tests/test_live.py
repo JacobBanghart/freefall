@@ -1315,3 +1315,31 @@ def test_live_start_error_hides_proxy_passwords_with_slash_or_at(monkeypatch, ca
     for text in (shown, log):
         assert "InvalidProxy" in text and "127.0.0.1:9" in text
         assert "Pr0xy" not in text and "S3cret" not in text, text
+
+
+def test_live_delegate_refuses_act_and_offers_only_say_and_task():
+    # live_delegate: the live model is the voice only. Its act call is
+    # refused and never runs, and it connects with say and task alone.
+    async def run():
+        s, _ = local_session()
+        s.ws = AsyncMock()
+        acted: list[list[str]] = []
+
+        async def live_act(lines):
+            acted.append(list(lines))
+            return {"ok": True}
+
+        s.live_act = live_act
+        backend = FakeLiveBackend()
+        agent = LiveAgent(s, backend, None, None, delegate_all=True)
+        try:
+            await agent._on_event(LiveEvent("tool_call", name="act", args={"lines": ["press tab"]}, call_id="c1"))
+            await asyncio.gather(*list(agent.tasks))
+            result = agent._answered.get("c1")
+        finally:
+            await s.close()
+        return acted, result
+
+    acted, result = asyncio.run(run())
+    assert acted == []
+    assert result is not None and result["ok"] is False and "unknown tool act" in result["error"]

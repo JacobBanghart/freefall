@@ -175,3 +175,19 @@ def test_android_live_prompt_and_shortcuts():
     assert not global_shortcut(parse_line("press escape"), "android")
     # "go back" is Android's Back (the client presses Back for escape).
     assert instant.match("go back", platform="android").keys == ("escape",)
+
+
+def test_live_delegate_gives_the_voice_only_say_and_task():
+    from freefall.live.agent import VOICE_TOOLS, voice_prompt
+
+    assert sorted(t.name for t in VOICE_TOOLS) == ["say", "task"]
+    p = voice_prompt("android")
+    assert "Android phone" in p and "No permission is missing" in p
+    assert 'op "delegate"' in p
+    assert "Android" not in voice_prompt(None)
+
+
+def test_android_planner_answers_questions_with_done():
+    from freefall.brain.prompt import _ANDROID_TEMPLATE
+
+    assert 'done "the answer"' in _ANDROID_TEMPLATE

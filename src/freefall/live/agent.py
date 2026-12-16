@@ -81,6 +81,25 @@ ANDROID_SIGHT = (
 )
 
 
+# live_delegate: the live model is only the voice. It gets say and task, and
+# the planner (`provider`) looks at the screen, answers and acts.
+VOICE_PROMPT = """You are Freefall's voice on the user's {device}. You hear the user live and see their screen, but a separate planner does the looking, answering and acting.
+
+- For anything about the screen or the {device_short}, a question or a task, call task with op "delegate" and the user's request in their own words. Then say in a few words that you're on it.
+- When a [Freefall note] arrives, tell the user its result in one or two plain sentences.
+- Never answer a question about the screen yourself, and never invent settings, permissions or steps. If the planner's note doesn't answer it, say so.
+- If the user says stop, call task with op "stop". Small talk and questions about you need no tool.
+- Keep spoken replies short. Spelled letters ("J E V") mean that exact word."""
+
+
+def voice_prompt(platform: str | None = None) -> str:
+    """VOICE_PROMPT for the client's OS (see live_delegate)."""
+    if platform == "android":
+        return VOICE_PROMPT.format(device="Android phone", device_short="phone") + ANDROID_SIGHT
+    host = "Windows PC" if sys.platform == "win32" else "Mac"
+    return VOICE_PROMPT.format(device=host, device_short="computer")
+
+
 TOOLS = [
     ToolSpec(
         "act",
@@ -132,6 +151,8 @@ TOOLS = [
         },
     ),
 ]
+
+VOICE_TOOLS = [t for t in TOOLS if t.name in ("say", "task")]
 
 _VERB = re.compile(r"^\s*(?:[-*•>]+\s*|\d+[.)]\s+|`+)?([A-Za-z_]+)\b")
 REF = re.compile(r'(?:(?<=^)|(?<=[\s(,]))@(?:"([^"]+)"|\'([^\']+)\'|(t\d+)\b)')
@@ -265,8 +286,11 @@ class LiveAgent:
         idle_gap_s: float = 3.0,
         busy_hold_s: float = 4.0,
         speak: bool = False,
+        delegate_all: bool = False,
     ):
         self.s = session
+        # live_delegate: say and task only, so the planner does the rest.
+        self.delegate_all = delegate_all
         self.backend = backend
         self.resolver = resolver
         self.decider = decider
@@ -302,7 +326,11 @@ class LiveAgent:
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
-        await self.backend.connect(live_prompt(getattr(self.s, "platform", None)), TOOLS)
+        platform = getattr(self.s, "platform", None)
+        if self.delegate_all:
+            await self.backend.connect(voice_prompt(platform), VOICE_TOOLS)
+        else:
+            await self.backend.connect(live_prompt(platform), TOOLS)
         self.metrics.started_t = self.s.clock.now()
         self.loops = [
             asyncio.create_task(self._events()),
@@ -493,6 +521,8 @@ class LiveAgent:
             "task": self.tool_task,
             "draw": self.tool_draw,
         }.get(ev.name)
+        if self.delegate_all and ev.name not in ("say", "task"):
+            handler = None  # not offered: the planner acts
         try:
             result = await handler(**ev.args) if handler else {"ok": False, "error": f"unknown tool {ev.name}"}
         except asyncio.CancelledError:

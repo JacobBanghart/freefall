@@ -10,7 +10,9 @@ from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 API_VERSION = "2023-06-01"
 
 
-def build_payload(model: str, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> dict:
+def build_payload(
+    model: str, messages: list[Message], images: Sequence[Frame], max_tokens: int, effort: str = ""
+) -> dict:
     system = "\n\n".join(m.content for m in messages if m.role == "system")
     convo: list[dict] = []
     for m in messages:
@@ -28,6 +30,8 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
     payload = {"model": model, "max_tokens": max_tokens, "messages": convo, "stream": True}
     if system:
         payload["system"] = system
+    if effort:
+        payload["output_config"] = {"effort": effort}
     return payload
 
 
@@ -35,8 +39,9 @@ class AnthropicProvider:
     supports_images = True
     supports_audio_in = False
 
-    def __init__(self, model: str, api_key: str | None, base_url: str):
+    def __init__(self, model: str, api_key: str | None, base_url: str, effort: str = ""):
         self.model = model
+        self.effort = effort
         self.name = f"anthropic:{model}"
         self._key = api_key
         self.base_url = base_url
@@ -54,7 +59,9 @@ class AnthropicProvider:
             raise ProviderError("no Anthropic API key (set ANTHROPIC_API_KEY)")
         self.timing = StreamTiming()
         headers = {"x-api-key": self._key, "anthropic-version": API_VERSION, "content-type": "application/json"}
-        payload = build_payload(self.model, messages, images, max_tokens)
+        payload = build_payload(self.model, messages, images, max_tokens, self.effort)
+        wrote = False
+        stop_reason = None
         async for ev in sse_json(
             f"{self.base_url}/messages", headers=headers, payload=payload, timing=self.timing, base_url=self.base_url
         ):
@@ -69,6 +76,7 @@ class AnthropicProvider:
                 if not isinstance(text, str):
                     raise ProviderError("Anthropic sent an invalid content block delta")
                 if text:
+                    wrote = True
                     self.timing.mark_token()
                     yield text
             elif kind == "message_start":
@@ -76,13 +84,23 @@ class AnthropicProvider:
                 self.timing.input_tokens = usage.get("input_tokens")
             elif kind == "message_delta":
                 self.timing.output_tokens = ev.get("usage", {}).get("output_tokens")
+                stop_reason = (ev.get("delta") or {}).get("stop_reason") or stop_reason
             elif kind == "error":
                 raise ProviderError(f"Anthropic error: {ev.get('error', {}).get('type', 'unknown')}")
             elif kind == "message_stop":
                 self.timing.mark_done()
+                if not wrote and stop_reason == "max_tokens":
+                    # Thinking counts against max_tokens: it can use them all.
+                    raise ProviderError(
+                        f'{self.model} used all {max_tokens} tokens thinking; set anthropic_effort = "low"'
+                    )
+                if not wrote and stop_reason == "refusal":
+                    raise ProviderError(f"{self.model} declined this step")
                 return
         raise ProviderError("Anthropic stream ended before message_stop")
 
 
 def create(model: str, config) -> AnthropicProvider:
-    return AnthropicProvider(model, config.api_key("anthropic"), config.base_url("anthropic"))
+    return AnthropicProvider(
+        model, config.api_key("anthropic"), config.base_url("anthropic"), getattr(config, "anthropic_effort", "")
+    )

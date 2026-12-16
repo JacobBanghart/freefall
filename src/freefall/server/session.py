@@ -1184,7 +1184,7 @@ class Session:
             decider = get_decider(cfg.decider, cfg)
             elements = self.elements if self.target_app and not self.local else None
             resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements)
-            agent = LiveAgent(self, backend, resolver, decider, speak=speak)
+            agent = LiveAgent(self, backend, resolver, decider, speak=speak, delegate_all=cfg.live_delegate)
             await agent.start()
         except Exception as exc:
             # Say why (no key, a dead proxy) instead of a bare "cannot start".

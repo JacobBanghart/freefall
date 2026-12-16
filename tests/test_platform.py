@@ -167,6 +167,8 @@ def test_android_live_prompt_and_shortcuts():
     live = live_prompt("android")
     assert "on the user's Android phone" in live and "press escape (Back)" in live
     assert "cmd+a" not in live and "ctrl+a" not in live
+    # On a phone it sees only the chosen app in front, and must not invent permissions.
+    assert "No permission is missing" in live and "No permission is missing" not in LIVE_PROMPT
     assert live_prompt("linux") == live_prompt(None) == LIVE_PROMPT
     # Home leaves the bound app: a global action, refused in background mode.
     assert global_shortcut(parse_line("press home"), "android")

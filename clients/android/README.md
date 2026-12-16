@@ -88,11 +88,26 @@ Keep the file private and delete it after the push. The phone must be on the sam
 On a phone with your accounts, Live sends the bound app's screen and your voice to Google. Google may
 use free-tier API data. Pick a harmless app and start in dry run.
 
+## Permissions and Live on the phone
+
+The app's Permissions card shows accessibility, the microphone and notifications, with a button
+for each one that's missing. Android greys out the accessibility switch for sideloaded apps until
+you allow it under App info › ⋮ › Allow restricted settings. There's no screen-recording or
+overlay permission: Freefall sees the bound app through accessibility, and only while that app is
+in front. With Freefall's own screen in front, the log shows `no frame` and the front windows.
+
+Start Live turns on the mic while Freefall is in front, because Android silences a mic started from
+the background. It then brings the bound app forward. What Live hears and says shows in its
+notification, which also has Stop. Stop ends the session. The app logs to `files/freefall.log`
+(`adb shell run-as dev.freefall.android cat files/freefall.log`).
+
 ## Tested on a phone
 
 These runs used a Pixel 11 Pro on Android 17, paired over Tailscale, with the brain on the devbox's
 tailnet address and a token. In dry run, for "what's on this screen, and how would I turn on dark
 theme?", Gemini described the open Wireless debugging page and answered without acting.
+Live heard the spoken request and answered aloud once the mic started with Freefall in front
+(peaks near 5400 of 32767). Started from the background, Android silenced it.
 
 ## Tested on the emulator
 

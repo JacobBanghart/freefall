@@ -47,16 +47,30 @@ pub fn start() {
     ferrotwin_accessibility::on_connected(|up| {
         HomeModel::shared().update(|h| h.refresh_status(up));
     });
-    // The accessibility button (on top of every app) is the Stop control.
+    // The accessibility button (on top of every app) stops a session; with
+    // none running it opens Freefall.
     ferrotwin_accessibility::on_button(|| {
-        log::info!("freefall: accessibility button: stop");
-        stop_session();
+        if SESSION.lock().unwrap().is_some() {
+            log::info!("freefall: accessibility button: stop");
+            stop_session();
+        } else if let Err(e) = ferrotwin_apps::launch(agent::APP_ID) {
+            log::warn!("freefall: could not open Freefall: {e:?}");
+        }
     });
-    ferrotwin_microphone::on_foreground(|e| {
-        if let ForegroundEvent::Stopped { by_user: true } = e {
+    ferrotwin_microphone::on_foreground(|e| match e {
+        ForegroundEvent::Stopped { by_user: true } => {
             log::info!("freefall: notification Stop");
             stop_session();
         }
+        ForegroundEvent::Refused { message } => {
+            // Live would hear nothing: say so, and turn it off.
+            log::warn!("freefall: Android refused the microphone service: {message}");
+            stop_mic();
+            send(Cmd::LiveStop);
+            HomeModel::shared()
+                .update(|h| h.status = "Android wouldn't let Freefall listen. Open Freefall and tap Start Live".into());
+        }
+        _ => {}
     });
 }
 
@@ -99,6 +113,27 @@ fn stop_session() {
     }
 }
 
+fn live_notice_text(text: &str) -> ForegroundNotice {
+    let mut text: String = text.chars().take(240).collect();
+    if text.is_empty() {
+        text = "Live mode hears you and sees the app you chose".into();
+    }
+    ForegroundNotice {
+        title: "Freefall is listening".into(),
+        text,
+        stop_label: "Stop".into(),
+        channel_name: "Live mode".into(),
+    }
+}
+
+/// What Live heard or said, in the listening notification: the bound app is
+/// in front, so it's the one place to see it.
+pub(crate) fn live_notice(text: &str) {
+    if MIC.lock().unwrap().is_some() {
+        ferrotwin_microphone::start_foreground(live_notice_text(text));
+    }
+}
+
 fn stop_mic() {
     if let Some(stop) = MIC.lock().unwrap().take() {
         stop.stop();
@@ -137,15 +172,30 @@ fn start_mic(cmds: Sender<Cmd>) {
     *MIC.lock().unwrap() = Some(stream.stopper());
     std::thread::spawn(move || {
         let mut up = audio::Upsampler::default();
+        // The loudest sample each 5 s, for the first half minute: a phone that
+        // reads zeros shows here (the session log keeps it).
+        let (mut peak, mut samples, mut reports) = (0i32, 0usize, 0);
         while let Some(event) = stream.recv() {
             match event {
                 MicEvent::Frame(pcm) => {
+                    if reports < 6 {
+                        peak = pcm.iter().fold(peak, |m, s| m.max((*s as i32).abs()));
+                        samples += pcm.len();
+                        if samples >= 5 * ferrotwin_microphone::SPEECH_RATE as usize {
+                            log::info!("freefall: microphone level: peak {peak} of 32767");
+                            (peak, samples, reports) = (0, 0, reports + 1);
+                        }
+                    }
                     if cmds.send(Cmd::Audio(up.push(&pcm))).is_err() {
                         break;
                     }
                 }
                 MicEvent::Started { route } => log::info!("freefall: microphone on ({route:?})"),
-                MicEvent::Silenced(true) => log::warn!("freefall: Android silenced the microphone"),
+                MicEvent::Silenced(true) => {
+                    log::warn!("freefall: Android silenced the microphone");
+                    live_notice("Android muted the microphone: open Freefall and start Live again");
+                    HomeModel::shared().update(|h| h.status = "Android muted the microphone".into());
+                }
                 MicEvent::Ended(e) => log::info!("freefall: microphone ended {e:?}"),
                 _ => {}
             }
@@ -159,6 +209,8 @@ ferrotwin::screen! {
     pub struct Home {
         status: String,
         accessibility_on: bool,
+        mic_ok: bool,
+        notices_ok: bool,
         brain: String,
         /// The bound app's package, e.g. com.android.settings.
         app_package: String,
@@ -200,13 +252,34 @@ ferrotwin::screen! {
                 self.app_package = "com.android.settings".into();
             }
             self.refresh_status(ferrotwin_accessibility::enabled());
+            self.refresh_permissions();
         }
 
         fn turn_on_accessibility(&mut self) {
             ferrotwin_accessibility::open_settings();
         }
 
+        fn allow_mic(&mut self) {
+            ferrotwin_microphone::request_permission(|p| {
+                log::info!("freefall: microphone permission {p:?}");
+                HomeModel::shared().update(|h| h.refresh_permissions());
+            });
+        }
+
+        fn allow_notices(&mut self) {
+            ferrotwin_microphone::request_notices(|allowed| {
+                log::info!("freefall: notifications allowed {allowed}");
+                HomeModel::shared().update(|h| h.refresh_permissions());
+            });
+        }
+
         fn connect(&mut self) {
+            self.open_session(true);
+        }
+
+        /// `open_app`: the bound app comes forward at once; Live opens it
+        /// after the microphone starts instead.
+        fn open_session(&mut self, open_app: bool) {
             if self.running {
                 return;
             }
@@ -226,6 +299,7 @@ ferrotwin::screen! {
                 live_provider: (!self.provider.is_empty()).then(|| self.provider.clone()),
                 speak: !self.silent,
                 token: (!self.token.is_empty()).then(|| self.token.clone()),
+                open_app,
             };
             let handle = agent::spawn(settings, |u| HomeModel::shared().update(move |h| h.apply(u)));
             *SESSION.lock().unwrap() = Some(handle);
@@ -247,35 +321,38 @@ ferrotwin::screen! {
 
         fn toggle_live(&mut self) {
             if !self.running {
-                self.status = "Connect first".into();
-                return;
+                // One tap: connect, then Live opens the chosen app itself.
+                self.open_session(false);
+                if !self.running {
+                    return;
+                }
             }
             if self.live {
                 stop_mic();
                 send(Cmd::LiveStop);
                 return;
             }
-            if !send(Cmd::LiveStart) {
-                return;
-            }
             let cmds = SESSION.lock().unwrap().as_ref().map(|s| s.cmds.clone());
             let Some(cmds) = cmds else { return };
-            if !self.recording.is_empty() {
-                let path = ferrotwin::platform::data_dir().join(&self.recording);
-                play_wav(path, cmds);
-                self.status = format!("Live: playing {}", self.recording);
-                return;
-            }
-            if !self.spoken_request.is_empty() {
-                // The phone's own text to speech says the request into a file,
-                // which then plays into Live as if spoken (emulator tests).
-                let path = ferrotwin::platform::data_dir().join("spoken-request.wav");
-                let file = path.display().to_string();
-                ferrotwin_speech::synthesize_to_file(&self.spoken_request, &file, Some("en-US"), move |end| {
-                    log::info!("freefall: spoken request synthesized: {end:?}");
+            if !self.recording.is_empty() || !self.spoken_request.is_empty() {
+                // Emulator tests: a request played in instead of the microphone.
+                let _ = cmds.send(Cmd::LiveStart);
+                let _ = cmds.send(Cmd::OpenApp);
+                if !self.recording.is_empty() {
+                    let path = ferrotwin::platform::data_dir().join(&self.recording);
                     play_wav(path, cmds);
-                });
-                self.status = "Live: saying the request".into();
+                    self.status = format!("Live: playing {}", self.recording);
+                } else {
+                    // The phone's own text to speech says the request into a
+                    // file, which then plays into Live as if spoken.
+                    let path = ferrotwin::platform::data_dir().join("spoken-request.wav");
+                    let file = path.display().to_string();
+                    ferrotwin_speech::synthesize_to_file(&self.spoken_request, &file, Some("en-US"), move |end| {
+                        log::info!("freefall: spoken request synthesized: {end:?}");
+                        play_wav(path, cmds);
+                    });
+                    self.status = "Live: saying the request".into();
+                }
                 return;
             }
             if ferrotwin_microphone::permission() != MicPermission::Granted {
@@ -283,16 +360,16 @@ ferrotwin::screen! {
                     log::info!("freefall: microphone permission {p:?}");
                 });
                 self.status = "Allow the microphone, then start Live again".into();
-                send(Cmd::LiveStop);
                 return;
             }
-            ferrotwin_microphone::start_foreground(ForegroundNotice {
-                title: "Freefall is listening".into(),
-                text: "Live mode hears you and sees the app you chose".into(),
-                stop_label: "Stop".into(),
-                channel_name: "Live mode".into(),
-            });
-            start_mic(cmds);
+            // The order matters: Android lets the microphone service start only
+            // while Freefall is on screen, so it starts first; then Live; then
+            // the bound app comes forward.
+            ferrotwin_microphone::start_foreground(live_notice_text("Listening. Say what you need."));
+            let _ = cmds.send(Cmd::LiveStart);
+            start_mic(cmds.clone());
+            let _ = cmds.send(Cmd::OpenApp);
+            self.status = "Live: listening".into();
         }
 
         fn stop(&mut self) {
@@ -323,8 +400,25 @@ ferrotwin::screen! {
             Column(gap: sm, padding: lg) {
                 Text("Freefall", style: title, id: "title")
                 Text(status, style: caption, id: "status")
-                if !accessibility_on {
-                    Button("Turn on accessibility", action: turn_on_accessibility, id: "accessibility")
+                Card(gap: sm, padding: md) {
+                    Text("Permissions", id: "permissions")
+                    if accessibility_on {
+                        Text("Accessibility: on. Freefall sees and acts only in the app you choose.", style: caption, id: "accessibility-ok")
+                    } else {
+                        Button("Turn on accessibility", action: turn_on_accessibility, id: "accessibility")
+                        Text("Then pick Freefall and turn it on. If it's greyed out: App info › ⋮ › Allow restricted settings.", style: caption, id: "accessibility-hint")
+                    }
+                    if mic_ok {
+                        Text("Microphone: allowed, for Live.", style: caption, id: "mic-ok")
+                    } else {
+                        Button("Allow the microphone", action: allow_mic, id: "mic")
+                    }
+                    if notices_ok {
+                        Text("Notifications: allowed. Live shows what it hears there.", style: caption, id: "notices-ok")
+                    } else {
+                        Button("Allow notifications", action: allow_notices, id: "notices")
+                    }
+                    Text("There's no screen-recording permission: Freefall sees the app you choose through accessibility, while that app is in front.", style: caption, id: "no-recording")
                 }
                 TextField(brain, placeholder: "Brain (ws://127.0.0.1:8765/v1/session)", id: "brain")
                 TextField(app_package, placeholder: "App package, e.g. com.android.settings", id: "package")
@@ -359,6 +453,11 @@ ferrotwin::screen! {
 }
 
 impl Home {
+    fn refresh_permissions(&mut self) {
+        self.mic_ok = ferrotwin_microphone::permission() == MicPermission::Granted;
+        self.notices_ok = ferrotwin_microphone::notices_allowed();
+    }
+
     fn refresh_status(&mut self, up: bool) {
         self.accessibility_on = up;
         if !self.running {
@@ -372,7 +471,7 @@ impl Home {
         if up && !self.running && (!self.autostart_request.is_empty() || self.autostart_live) {
             let request = std::mem::take(&mut self.autostart_request);
             let live = std::mem::take(&mut self.autostart_live);
-            self.connect();
+            self.open_session(!live);
             if !request.is_empty() {
                 std::thread::spawn(move || {
                     // After session.created and the app's launch.
@@ -381,10 +480,9 @@ impl Home {
                 });
             }
             if live {
-                std::thread::spawn(|| {
-                    std::thread::sleep(Duration::from_secs(4));
-                    HomeModel::shared().update(|h| h.toggle_live());
-                });
+                // Now, while Freefall is on screen: Android lets the
+                // microphone start only then.
+                self.toggle_live();
             }
         }
     }

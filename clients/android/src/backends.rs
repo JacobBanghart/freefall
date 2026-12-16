@@ -111,6 +111,25 @@ fn target_windows(package: &str) -> Vec<a11y::A11yWindow> {
         .collect()
 }
 
+/// What Android reports in front, for the log when no frame comes: kind,
+/// package and whether Freefall may read it, topmost first.
+pub fn front_windows() -> String {
+    a11y::windows()
+        .into_iter()
+        .take(4)
+        .map(|w| {
+            format!(
+                "{:?} {}{}{}",
+                w.kind,
+                w.package_name.as_deref().unwrap_or("?"),
+                if w.readable { "" } else { " unreadable" },
+                if w.focused { " focused" } else { "" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 fn rect(b: &A11yBounds) -> [f64; 4] {
     [b.left as f64, b.top as f64, b.width() as f64, b.height() as f64]
 }

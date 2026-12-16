@@ -18,7 +18,7 @@ use crate::backends;
 use crate::voice::{self, Player};
 
 /// This app, as ferrotwin.toml names it.
-const APP_ID: &str = "dev.freefall.android";
+pub const APP_ID: &str = "dev.freefall.android";
 
 pub const CLIENT_NAME: &str = concat!("freefall-android/", env!("CARGO_PKG_VERSION"));
 
@@ -36,6 +36,10 @@ pub struct Settings {
     /// The brain's session token (`freefall serve --token-file`): needed for
     /// a brain at a Tailscale address. Never shown or logged.
     pub token: Option<String>,
+    /// Bring the bound app forward when the session starts. Off when Live
+    /// starts first: the microphone must start while Freefall is on screen
+    /// (Android refuses it from the background), then `Cmd::OpenApp`.
+    pub open_app: bool,
 }
 
 /// What the UI sends the session.
@@ -46,7 +50,9 @@ pub enum Cmd {
     LiveStop,
     /// PCM16 24 kHz mono.
     Audio(Vec<i16>),
-    /// The user's Stop: Esc twice on a phone.
+    /// Bring the bound app to the front.
+    OpenApp,
+    /// The user's Stop: Esc twice on a phone. The session then ends.
     Stop,
     Quit,
 }
@@ -70,10 +76,11 @@ pub fn spawn(settings: Settings, ui: impl Fn(Update) + Send + 'static) -> Handle
     let (confirms, confirm_rx) = mpsc::channel();
     thread::spawn(move || {
         let reason = match run(&settings, &cmd_rx, confirm_rx, &ui) {
-            Ok(()) => "session ended".to_string(),
+            Ok(()) => "Session ended. Connect to start again.".to_string(),
             Err(e) => format!("session ended: {e}"),
         };
         log::info!("freefall: {reason}");
+        log_to_file(&reason);
         ui(Update::Live(false));
         ui(Update::Ended(reason));
     });
@@ -100,6 +107,7 @@ fn mode_name(m: Mode) -> &'static str {
 }
 
 fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl Fn(Update)) -> Result<(), String> {
+    start_log_file();
     let (b, shared) = backends::backends(&s.package);
     let mut cfg = ClientConfig::new(CLIENT_NAME);
     cfg.mode = s.mode;
@@ -131,8 +139,8 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
         s.label
     )));
     // The bound app comes to the front; frames start once it is there.
-    if let Err(e) = ferrotwin_apps::launch(&s.package) {
-        say(ui, format!("could not open {}: {e:?}", s.package));
+    if s.open_app {
+        open(ui, &s.package);
     }
     let mut last_frame = Instant::now() - Duration::from_secs(5);
     let mut shown_results = 0;
@@ -182,16 +190,16 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                     }
                 }
                 Ok(Cmd::Audio(pcm)) => c.send_audio(&pcm)?,
+                Ok(Cmd::OpenApp) => open(ui, &s.package),
                 Ok(Cmd::Stop) => {
                     c.user_stop()?; // denies an open confirmation too
                     if let Some(p) = &player {
                         p.flush();
                     }
-                    asking = None;
                     crate::show_confirm("");
-                    say(ui, "stopped by you: nothing more runs in this session".into());
-                    ui(Update::Status("Stopped".into()));
-                    ui(Update::Live(false));
+                    say(ui, "stopped by you".into());
+                    // The session ends: nothing typed later can land in a stopped one.
+                    return Ok(());
                 }
                 Ok(Cmd::Quit) | Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
                 Err(mpsc::TryRecvError::Empty) => break,
@@ -223,13 +231,16 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                     if t.role == Speaker::User {
                         heard = t.text;
                         if done {
+                            crate::live_notice(&format!("Heard: {heard}"));
                             say(ui, format!("heard: {}", std::mem::take(&mut heard)));
                         }
                     } else {
                         if !heard.is_empty() {
+                            crate::live_notice(&format!("Heard: {heard}"));
                             say(ui, format!("heard: {}", std::mem::take(&mut heard)));
                         }
                         if done {
+                            crate::live_notice(&format!("Freefall: {}", t.text));
                             say(ui, format!("agent: {}", t.text));
                         }
                     }
@@ -249,7 +260,14 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                         say(ui, format!("cmd {} {}", cmd.cmd_id, cmd.line));
                     }
                 }
-                BrainEvent::TaskUpdated(t) => say(ui, format!("task {} {}: {}", t.task_id, t.state, t.title)),
+                BrainEvent::TaskUpdated(t) => {
+                    say(ui, format!("task {} {}: {}", t.task_id, t.state, t.title));
+                    // Freefall sees only the bound app, and only in front: a task
+                    // started from Freefall's own screen (or by voice) brings it.
+                    if t.state == "active" && !backends::in_front(&s.package) {
+                        open(ui, &s.package);
+                    }
+                }
                 BrainEvent::Error(e) => say(ui, format!("brain error {}: {}", e.code, e.message)),
                 BrainEvent::Label(l) => ui(Update::Status(l.label)),
                 _ => {}
@@ -305,7 +323,14 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                 Ok(false) => {
                     if !no_frame_logged {
                         let why = c.log.last().cloned().unwrap_or_default();
-                        say(ui, format!("no frame ({why}): is {} in front?", s.label));
+                        say(
+                            ui,
+                            format!(
+                                "no frame ({why}): is {} in front? [{}]",
+                                s.label,
+                                backends::front_windows()
+                            ),
+                        );
                         no_frame_logged = true;
                     }
                 }
@@ -317,7 +342,35 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
 
 fn say(ui: &impl Fn(Update), line: String) {
     log::info!("freefall: {line}");
+    log_to_file(&line);
     ui(Update::Log(line));
+}
+
+/// `files/freefall.log`: this session's lines, kept after logcat rotates
+/// (a phone's buffer holds minutes). Started over by each session; read with
+/// `adb shell run-as dev.freefall.android cat files/freefall.log`.
+static LOG_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
+fn start_log_file() {
+    let path = ferrotwin::platform::data_dir().join("freefall.log");
+    *LOG_FILE.lock().unwrap() = std::fs::File::create(path).ok();
+}
+
+fn log_to_file(line: &str) {
+    use std::io::Write;
+    if let Some(f) = LOG_FILE.lock().unwrap().as_mut() {
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let _ = writeln!(f, "{}.{:03} {line}", t.as_secs(), t.subsec_millis());
+    }
+}
+
+/// Bring the bound app to the front.
+fn open(ui: &impl Fn(Update), package: &str) {
+    if let Err(e) = ferrotwin_apps::launch(package) {
+        say(ui, format!("could not open {package}: {e:?}"));
+    }
 }
 
 /// Streams a recorded request into Live as if spoken, in real time, then

@@ -68,7 +68,17 @@ def live_prompt(platform: str | None = None) -> str:
         'click taps and scroll swipes. @"target" is a short description',
     )
     out = out.replace("Esc clears them.", "they clear on their own.")
-    return out
+    return out + ANDROID_SIGHT
+
+
+# What a Live model on a phone could not know: it guessed a screen-recording
+# permission, then "Display over other apps", when its frames stopped.
+ANDROID_SIGHT = (
+    "\n\nOn this phone you see one app, the one the user chose in Freefall, and only while it is in front. "
+    "No permission is missing: there is no screen-recording or overlay permission to grant. If you can't "
+    "see the screen, the chosen app isn't in front: ask the user to open it, or start a task, which brings "
+    "it forward. Never invent settings or permissions."
+)
 
 
 TOOLS = [

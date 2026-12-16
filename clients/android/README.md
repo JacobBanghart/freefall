@@ -101,6 +101,10 @@ the background. It then brings the bound app forward. What Live hears and says s
 notification, which also has Stop. Stop ends the session. The app logs to `files/freefall.log`
 (`adb shell run-as dev.freefall.android cat files/freefall.log`).
 
+To have one model decide and another talk, set `provider` to the planner (for example
+`anthropic:claude-sonnet-5-5`) and `live_delegate = true`. The Live model then only listens and
+speaks: it hands every screen question and task to the planner and reads back its answer.
+
 ## Tested on a phone
 
 These runs used a Pixel 11 Pro on Android 17, paired over Tailscale, with the brain on the devbox's

@@ -208,6 +208,35 @@ fn confirmations_are_denied_and_queries_never_read_other_apps() {
 }
 
 #[test]
+fn asked_confirmations_wait_for_the_user_and_stop_denies_them() {
+    let (mut c, mut brain, _h) = session(Mode::DryRun, false);
+    c.cfg.confirm = ConfirmPolicy::Ask;
+    let ask = |brain: &mut Brain, id: &str| {
+        brain.say(
+            "confirm.request",
+            json!({"confirm_id": id, "cmd_id": "c1", "summary": "press #3 (Send)", "countdown_s": 60}),
+        );
+    };
+    ask(&mut brain, "k1");
+    c.pump(T).unwrap();
+    assert!(brain.idle(), "nothing is answered before the user is");
+    assert!(c.answer_confirm(true).unwrap());
+    assert_eq!(
+        brain.expect("confirm.reply"),
+        json!({"confirm_id": "k1", "approved": true})
+    );
+    assert!(!c.answer_confirm(true).unwrap(), "answered once");
+
+    ask(&mut brain, "k2");
+    c.pump(T).unwrap();
+    c.user_stop().unwrap();
+    assert_eq!(
+        brain.expect("confirm.reply"),
+        json!({"confirm_id": "k2", "approved": false})
+    );
+}
+
+#[test]
 fn private_background_session_acts_on_the_target_without_the_pointer() {
     let (mut c, mut brain, h) = session(Mode::Background, true);
     h.tree.borrow_mut().extend([

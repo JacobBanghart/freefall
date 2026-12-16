@@ -7,13 +7,17 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use freefall_client_core::protocol::{BrainEvent, Mode};
 use freefall_client_core::privacy::CaptureScope;
 use freefall_client_core::protocol::brain::Speaker;
+use freefall_client_core::protocol::{BrainEvent, Mode};
+use freefall_client_core::safety::ConfirmPolicy;
 use freefall_client_core::transport::WsTransport;
 use freefall_client_core::{Client, ClientConfig};
 
 use crate::backends;
+
+/// This app, as ferrotwin.toml names it.
+const APP_ID: &str = "dev.freefall.android";
 
 pub const CLIENT_NAME: &str = concat!("freefall-android/", env!("CARGO_PKG_VERSION"));
 
@@ -70,6 +74,21 @@ pub fn spawn(settings: Settings, ui: impl Fn(Update) + Send + 'static) -> Handle
     Handle { cmds, confirms }
 }
 
+/// After an approval, the bound app comes back to the front before the
+/// action runs (it acts only on the app in front).
+fn come_back(package: &str) {
+    if ferrotwin_apps::launch(package).is_err() {
+        return;
+    }
+    let until = Instant::now() + Duration::from_secs(3);
+    while !backends::in_front(package) && Instant::now() < until {
+        thread::sleep(Duration::from_millis(100));
+    }
+    // The app's open animation moves its elements for a few hundred ms; the
+    // approved line acts only on an element still where the brain saw it.
+    thread::sleep(Duration::from_millis(700));
+}
+
 fn mode_name(m: Mode) -> &'static str {
     m.as_str()
 }
@@ -80,25 +99,31 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
     cfg.mode = s.mode;
     cfg.drive_consent = s.mode == Mode::Drive; // the user picked Drive in the app
     cfg.live = true;
-    cfg.scope = CaptureScope::Private { display: 1, binding: shared.binding, name: s.label.clone() };
+    // Confirmations wait for Approve or Deny while the session keeps pumping.
+    cfg.confirm = ConfirmPolicy::Ask;
+    cfg.scope = CaptureScope::Private {
+        display: 1,
+        binding: shared.binding,
+        name: s.label.clone(),
+    };
     ui(Update::Status(format!("Connecting to {}", s.brain)));
     let t = WsTransport::connect(&s.brain, Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, b);
-    // The confirmer runs on this thread inside `pump`: the prompt shows in
-    // the app, and the session waits for Approve, Deny or Stop until the
-    // countdown ends, which is a denial.
-    c.set_confirmer(Box::new(move |r| {
-        log::info!("freefall: confirm? {}", r.summary);
-        crate::show_confirm(&r.summary);
-        let deadline = Duration::from_secs_f64(r.countdown_s.clamp(1.0, 120.0));
-        let answer = confirms.recv_timeout(deadline).unwrap_or(false);
-        crate::show_confirm("");
-        log::info!("freefall: confirm answered {answer}");
-        answer
-    }));
     let created = c.start(Duration::from_secs(5))?;
-    say(ui, format!("session {} with {} ({})", created.session, created.brain, created.provider.unwrap_or_default()));
-    ui(Update::Status(format!("Connected, {} on {}", mode_name(s.mode), s.label)));
+    say(
+        ui,
+        format!(
+            "session {} with {} ({})",
+            created.session,
+            created.brain,
+            created.provider.unwrap_or_default()
+        ),
+    );
+    ui(Update::Status(format!(
+        "Connected, {} on {}",
+        mode_name(s.mode),
+        s.label
+    )));
     // The bound app comes to the front; frames start once it is there.
     if let Err(e) = ferrotwin_apps::launch(&s.package) {
         say(ui, format!("could not open {}: {e:?}", s.package));
@@ -108,7 +133,29 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
     let mut shown_said = 0;
     let mut sent_frames = 0u32;
     let mut no_frame_logged = false;
+    // Gemini sends what it hears as growing partials and may never mark one
+    // final: the latest is logged once, when it is final or the agent answers.
+    let mut heard = String::new();
+    // An open confirmation: until when it waits for the user (then it is denied).
+    let mut asking: Option<Instant> = None;
     loop {
+        if let Some(until) = asking {
+            let answer = match confirms.try_recv() {
+                Ok(a) => Some(a),
+                Err(mpsc::TryRecvError::Empty) if Instant::now() >= until => Some(false),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(false),
+            };
+            if let Some(approved) = answer {
+                asking = None;
+                crate::show_confirm("");
+                say(ui, format!("confirm answered {approved}"));
+                if approved {
+                    come_back(&s.package);
+                }
+                c.answer_confirm(approved)?;
+            }
+        }
         loop {
             match cmds.try_recv() {
                 Ok(Cmd::Text(text)) => {
@@ -119,7 +166,9 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                 Ok(Cmd::LiveStop) => c.live_stop()?,
                 Ok(Cmd::Audio(pcm)) => c.send_audio(&pcm)?,
                 Ok(Cmd::Stop) => {
-                    c.user_stop()?;
+                    c.user_stop()?; // denies an open confirmation too
+                    asking = None;
+                    crate::show_confirm("");
                     say(ui, "stopped by you: nothing more runs in this session".into());
                     ui(Update::Status("Stopped".into()));
                     ui(Update::Live(false));
@@ -132,15 +181,41 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
             match event {
                 BrainEvent::LiveState(l) => {
                     ui(Update::Live(l.on));
-                    let mut line = format!("live {} {}", if l.on { "on" } else { "off" }, l.provider.unwrap_or_default());
+                    let mut line = format!(
+                        "live {} {}",
+                        if l.on { "on" } else { "off" },
+                        l.provider.unwrap_or_default()
+                    );
                     if let Some(e) = l.error {
                         line.push_str(&format!(": {e}"));
                     }
                     say(ui, line);
                 }
-                BrainEvent::LiveTranscript(t) if t.is_final != Some(false) => {
-                    let who = if t.role == Speaker::User { "heard" } else { "agent" };
-                    say(ui, format!("{who}: {}", t.text));
+                BrainEvent::LiveTranscript(t) => {
+                    let done = t.is_final != Some(false);
+                    if t.role == Speaker::User {
+                        heard = t.text;
+                        if done {
+                            say(ui, format!("heard: {}", std::mem::take(&mut heard)));
+                        }
+                    } else {
+                        if !heard.is_empty() {
+                            say(ui, format!("heard: {}", std::mem::take(&mut heard)));
+                        }
+                        if done {
+                            say(ui, format!("agent: {}", t.text));
+                        }
+                    }
+                }
+                BrainEvent::ConfirmRequest(r) if !c.stopped() => {
+                    // The bound app is in front: Freefall comes forward to ask.
+                    while confirms.try_recv().is_ok() {} // answers to nothing
+                    say(ui, format!("confirm? {}", r.summary));
+                    crate::show_confirm(&r.summary);
+                    if let Err(e) = ferrotwin_apps::launch(APP_ID) {
+                        say(ui, format!("could not come forward to ask: {e:?}"));
+                    }
+                    asking = Some(Instant::now() + Duration::from_secs_f64(r.countdown_s.clamp(1.0, 120.0)));
                 }
                 BrainEvent::Commands(batch) => {
                     for cmd in &batch.cmds {
@@ -155,7 +230,16 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
         }
         for r in &c.results[shown_results..] {
             let observed = r.observed.as_ref().map(|o| o.to_string()).unwrap_or_default();
-            say(ui, format!("result {} ok={} {}{}", r.cmd_id, r.ok, r.error.as_deref().unwrap_or_default(), observed));
+            say(
+                ui,
+                format!(
+                    "result {} ok={} {}{}",
+                    r.cmd_id,
+                    r.ok,
+                    r.error.as_deref().unwrap_or_default(),
+                    observed
+                ),
+            );
         }
         shown_results = c.results.len();
         for line in &c.said[shown_said..] {
@@ -196,7 +280,10 @@ pub fn play_recording(cmds: Sender<Cmd>, pcm24: Vec<i16>, tail: Duration) {
     thread::spawn(move || {
         const CHUNK: usize = 960; // 40 ms at 24 kHz
         let silence = vec![0i16; CHUNK];
-        let chunks = pcm24.chunks(CHUNK).map(<[i16]>::to_vec).chain(std::iter::repeat_n(silence, (tail.as_millis() / 40) as usize));
+        let chunks = pcm24
+            .chunks(CHUNK)
+            .map(<[i16]>::to_vec)
+            .chain(std::iter::repeat_n(silence, (tail.as_millis() / 40) as usize));
         let start = Instant::now();
         for (i, chunk) in chunks.enumerate() {
             if cmds.send(Cmd::Audio(chunk)).is_err() {

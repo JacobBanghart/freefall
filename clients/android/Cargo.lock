@@ -386,6 +386,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrotwin-speech"
+version = "0.5.0"
+source = "git+https://github.com/JacobBanghart/ferrotwin?rev=2bfe529469f3c16c7149ac1b4d5ae62316dd1a16#2bfe529469f3c16c7149ac1b4d5ae62316dd1a16"
+dependencies = [
+ "ferrotwin",
+ "log",
+ "uniffi",
+]
+
+[[package]]
 name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -400,6 +410,7 @@ dependencies = [
  "ferrotwin-apps",
  "ferrotwin-http",
  "ferrotwin-microphone",
+ "ferrotwin-speech",
  "freefall-client-core",
  "log",
  "serde_json",

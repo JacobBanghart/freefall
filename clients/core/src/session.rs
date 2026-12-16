@@ -54,10 +54,6 @@ impl ClientConfig {
 /// Drains the user's input since the last call (the OS monitor).
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 
-/// Asks the user about a `confirm.request` (a client with UI); true approves.
-/// It may block until the user answers or the countdown runs out (a denial).
-pub type Confirmer = Box<dyn FnMut(&ConfirmRequest) -> bool>;
-
 /// Agent voice kept for the client to play (Live with `speak`), at most this
 /// many chunks; older ones are dropped.
 const KEEP_VOICE: usize = 256;
@@ -90,7 +86,8 @@ pub struct Client<T: Transport> {
     /// brain messages and before every command, so takeover and Esc twice
     /// fire while a batch runs.
     monitor: Option<UserMonitor>,
-    confirmer: Option<Confirmer>,
+    /// The `confirm.request` the user is being asked about (ConfirmPolicy::Ask).
+    pending_confirm: Option<String>,
     audio_seq: u32,
     /// PCM16 24 kHz mono agent voice (`voice_out`), oldest first, for the
     /// client to play.
@@ -124,7 +121,7 @@ impl<T: Transport> Client<T> {
             finished: Vec::new(),
             stopped: false,
             monitor: None,
-            confirmer: None,
+            pending_confirm: None,
             audio_seq: 0,
             voice: VecDeque::new(),
             log: Vec::new(),
@@ -266,10 +263,16 @@ impl<T: Transport> Client<T> {
         Ok(())
     }
 
-    /// A client with UI asks the user about confirmations instead of
-    /// answering from [`ConfirmPolicy`].
-    pub fn set_confirmer(&mut self, confirmer: Confirmer) {
-        self.confirmer = Some(confirmer);
+    /// The user's answer to the pending `confirm.request` (ConfirmPolicy::Ask);
+    /// a stopped session always denies. Returns false when nothing was pending.
+    pub fn answer_confirm(&mut self, approved: bool) -> Result<bool, String> {
+        let Some(confirm_id) = self.pending_confirm.take() else {
+            return Ok(false);
+        };
+        let approved = approved && !self.stopped;
+        self.log.push(format!("confirm {approved:?}"));
+        self.send(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id, approved })?;
+        Ok(true)
     }
 
     /// Capture and send one frame if the scope allows it, then the target's
@@ -419,24 +422,22 @@ impl<T: Transport> Client<T> {
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let asked = match self.confirmer.as_mut() {
-                    Some(ask) if !self.stopped => ask(r),
-                    _ => false,
-                };
-                let approved = !self.stopped
-                    && if self.confirmer.is_some() {
-                        asked
-                    } else {
-                        self.cfg.confirm == ConfirmPolicy::Approve
-                    };
-                self.log.push(format!("confirm {:?}: {}", approved, r.summary));
-                self.send(
-                    ev::CONFIRM_REPLY,
-                    &ConfirmReply {
-                        confirm_id: r.confirm_id.clone(),
-                        approved,
-                    },
-                )?;
+                if self.cfg.confirm == ConfirmPolicy::Ask && !self.stopped {
+                    // A newer request replaces an unanswered one, which is denied.
+                    self.answer_confirm(false)?;
+                    self.log.push(format!("confirm asked: {}", r.summary));
+                    self.pending_confirm = Some(r.confirm_id.clone());
+                } else {
+                    let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                    self.log.push(format!("confirm {:?}: {}", approved, r.summary));
+                    self.send(
+                        ev::CONFIRM_REPLY,
+                        &ConfirmReply {
+                            confirm_id: r.confirm_id.clone(),
+                            approved,
+                        },
+                    )?;
+                }
             }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
@@ -727,6 +728,7 @@ impl<T: Transport> Client<T> {
             Decision::Interrupt => NackScope::UserInput,
             Decision::KillAll => {
                 self.stopped = true;
+                self.answer_confirm(false)?;
                 NackScope::Escape
             }
         };

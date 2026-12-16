@@ -24,10 +24,16 @@ impl Upsampler {
         let step = rate as f64 / 24_000.0;
         let mut out = Vec::with_capacity((input.len() as f64 / step) as usize + 2);
         let sample = |i: isize, last: Option<i16>| -> f64 {
-            if i < 0 { last.unwrap_or(input[0]) as f64 } else { input[i as usize] as f64 }
+            if i < 0 {
+                last.unwrap_or(input[0]) as f64
+            } else {
+                input[i as usize] as f64
+            }
         };
         let mut p = self.pos;
-        while p <= (input.len() - 1) as f64 {
+        // Strictly before the last sample: a point on it needs the next
+        // chunk's first sample, and comes out of the next call (at -1).
+        while p < (input.len() - 1) as f64 {
             let i = p.floor() as isize;
             let frac = p - i as f64;
             let a = sample(i, self.last);
@@ -62,7 +68,10 @@ pub fn read_wav(bytes: &[u8]) -> Result<(Vec<i16>, u32), String> {
                 return Err(format!("need 16-bit PCM, got {bits}-bit, {channels} channels"));
             }
             let frame = 2 * channels as usize;
-            let samples = body.chunks_exact(frame).map(|f| i16::from_le_bytes([f[0], f[1]])).collect();
+            let samples = body
+                .chunks_exact(frame)
+                .map(|f| i16::from_le_bytes([f[0], f[1]]))
+                .collect();
             return Ok((samples, rate));
         }
         at += 8 + len + (len & 1);
@@ -85,6 +94,14 @@ mod tests {
             assert_eq!(w[1] - w[0], 200, "{all:?}");
         }
         assert_eq!(all.len(), 11);
+    }
+
+    #[test]
+    fn a_point_on_the_last_sample_waits_for_the_next_chunk() {
+        // 48 kHz steps by 2: the third point lands exactly on index 2.
+        let mut u = Upsampler::default();
+        assert_eq!(u.convert(&[0, 100, 200], 48_000), vec![0]);
+        assert_eq!(u.convert(&[300, 400, 500], 48_000), vec![200, 400]);
     }
 
     #[test]

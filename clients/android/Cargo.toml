@@ -23,6 +23,8 @@ ferrotwin-accessibility = { git = "https://github.com/JacobBanghart/ferrotwin", 
 ferrotwin-microphone = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "2bfe529469f3c16c7149ac1b4d5ae62316dd1a16" }
 # The bound app's name, and opening it.
 ferrotwin-apps = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "2bfe529469f3c16c7149ac1b4d5ae62316dd1a16" }
+# Text to speech: emulator tests say a request into Live with it (`spoken_request`).
+ferrotwin-speech = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "2bfe529469f3c16c7149ac1b4d5ae62316dd1a16" }
 # Only for its INTERNET permission (the WebSocket to the brain); no HTTP client feature is on.
 ferrotwin-http = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "2bfe529469f3c16c7149ac1b4d5ae62316dd1a16" }
 # ferrotwin's UniFFI, exactly: one library, one set of bindings (`ferrotwin doctor` fails on two).

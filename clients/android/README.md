@@ -15,11 +15,11 @@ Sideload only: Google Play restricts AccessibilityService apps that aren't acces
 | Frames | The app's top window via `AccessibilityService.takeScreenshot(OfWindow)`, JPEG, long edge 1280 px, once a second. No MediaProjection | ScreenCaptureKit, WGC, X11, portal |
 | Element table | The window's node tree, with roles mapped to the core's (`field`, `button`, `checkbox`, …). Rows with no name are named from their children's text. Password fields and everything under them are never read | AX, UIA, AT-SPI |
 | Dry-run (default) | Plans every line, posts nothing | same |
-| Background | `press #N`, `type #N`, `focus #N` through accessibility actions. `type "…"` sets the focused field, `press escape` is Back. Taps and swipes are refused | AX, UIA, AT-SPI actions |
+| Background | `press #N`, `type #N`, `focus #N` through accessibility actions. `type "…"` sets the focused field, `press escape` is Back, and `scroll` makes the list under the point scroll itself. Taps and drags are refused | AX, UIA, AT-SPI actions |
 | Drive | Taps, long presses (`click X Y right`), swipes (`drag`, `scroll`) as accessibility gestures. Back and Home are global actions. No other keys | posted mouse and keyboard |
 | Stop (Esc twice) | The app's Stop button, the system's floating accessibility button, and the Stop on the Live notification | Esc twice |
-| Confirmations | Shown in the app (Approve or Deny). The countdown denies | macOS app asks; headless clients deny |
-| Live | Mic at 16 kHz, upsampled to the protocol's 24 kHz `audio_in`, plus frames. `live.start` without voice: transcripts only | macOS app |
+| Confirmations | Freefall comes to the front with the line and Approve or Deny, and the session keeps running meanwhile (`ConfirmPolicy::Ask`). Approved, the bound app comes back and the line runs. The countdown, or Stop, denies | macOS app asks; headless clients deny |
+| Live | Mic at 16 kHz, upsampled to the protocol's 24 kHz `audio_in`, plus frames. `live.start` without voice: what it heard and its answers show as text | macOS app |
 
 `session.create.platform` is `android`. The brain then writes a touch prompt with the same command
 lines (`src/freefall/brain/prompt.py`, `live/agent.py` `live_prompt`).
@@ -53,14 +53,35 @@ copies `config.json` to the app's `files/freefall.json` and starts the app:
 ```json
 {"brain": "ws://127.0.0.1:8765/v1/session", "package": "com.android.settings",
  "mode": "dry-run", "request": "what's on this screen?", "autostart": true,
- "live": false, "recording": "request.wav", "provider": "gemini-live:gemini-4-live"}
+ "live": false, "recording": "request.wav", "spoken_request": "What app is open?",
+ "provider": "gemini-live:gemini-4-live"}
 ```
 
-With `"live": true` the app starts Live. With `recording`, it plays that WAV (16-bit PCM) into Live
-in place of the microphone, which hears nothing on an emulator. Watch it with
+With `"live": true` the app starts Live. An emulator's microphone hears nothing, so a test can give
+Live a spoken request instead. `recording` plays a WAV file (16-bit PCM). `spoken_request` has
+Android's text-to-speech say the text into a WAV first. Text-to-speech is only test input: the
+agent's replies come from the Live model. Watch it with
 `adb logcat -s ferrotwin:I | grep freefall:`.
 
 Never `am force-stop` the app: Android turns its accessibility service off when you do.
+
+## Tested on the emulator
+
+These runs used an Android 16 emulator with no accounts, the free-tier Gemini key, the planner
+`gemini:gemini-4-hydrogen` and Live `gemini-live:gemini-4-live`, all in Settings:
+
+- **Dry run:** frames and the element table reach the brain. The planned lines (`press #1`, `scroll`,
+  `click`) come back as dry-run results, and the screen doesn't change.
+- **Live:** for the spoken request "What app is open, and what can I do on this screen?", the log
+  showed `heard:` with the request and `agent: That is the Settings app. You can manage your Wi Fi,
+  mobile data, hotspot, and airplane mode here.`
+- **Background:** for "turn on dark theme", Gemini pressed Navigate up, Display & touch, then Dark
+  theme, and called the task done (`cmd uimode night` reported `yes`).
+- **Confirmation:** for "open the passwords and accounts settings", the gate asked before pressing
+  "Passwords, passkeys & accounts". Freefall came forward, Approve let the press run, and the task
+  finished. A prompt left unanswered was denied after 60 s, and the task stopped.
+- **Stop:** tapping the floating accessibility button after the first press of a multi-step task
+  showed `stopped by you`, and nothing more ran.
 
 ## Not done yet
 
@@ -71,6 +92,8 @@ Never `am force-stop` the app: Android turns its accessibility service off when 
 - **Keys:** there's no `press enter` (ferrotwin has no IME action yet). Tap the on-screen button.
 - **`open "App"`:** the core still refuses to act on it. The app opens the bound app when the
   session starts.
+- **The local decider asks about every line of a risky task:** it scores the whole context, so a
+  request that says "passwords" makes every press ask. That's the brain's design, not Android's.
 - **Takeover:** the user's own touches aren't observed, so they don't interrupt a batch.
 - **Dialog windows:** frames show the app's top window. A dialog that isn't full screen is framed
   with the core's 8 px crop padding, so coordinates on it may be off by up to 8 px. Element lines

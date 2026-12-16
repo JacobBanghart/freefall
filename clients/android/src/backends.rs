@@ -16,8 +16,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use ferrotwin_accessibility as a11y;
-use ferrotwin_accessibility::{A11yAction, A11yBounds, A11yGesture, A11yGlobalAction, A11yNode, A11yTree, A11yWindowKind};
-use freefall_client_core::backend::{AxAction, Accessibility, Backends, Capture, Frame, Input};
+use ferrotwin_accessibility::{
+    A11yAction, A11yBounds, A11yGesture, A11yGlobalAction, A11yNode, A11yTree, A11yWindowKind,
+};
+use freefall_client_core::backend::{Accessibility, AxAction, Backends, Capture, Frame, Input};
 use freefall_client_core::lines::Button;
 use freefall_client_core::plan::PlannedEvent;
 use freefall_client_core::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
@@ -90,7 +92,12 @@ fn screen() -> A11yBounds {
         s.bottom = s.bottom.max(w.bounds.bottom);
     }
     if s.is_empty() {
-        A11yBounds { left: 0, top: 0, right: 1080, bottom: 2400 }
+        A11yBounds {
+            left: 0,
+            top: 0,
+            right: 1080,
+            bottom: 2400,
+        }
     } else {
         s
     }
@@ -131,15 +138,27 @@ impl Capture for AndroidCapture {
     fn windows(&self) -> Vec<WindowInfo> {
         target_windows(&self.0.package)
             .first()
-            .map(|w| WindowInfo { owner: self.0.binding, rect: rect(&w.bounds), on_screen: true })
+            .map(|w| WindowInfo {
+                owner: self.0.binding,
+                rect: rect(&w.bounds),
+                on_screen: true,
+            })
             .into_iter()
             .collect()
     }
 
     fn grab(&mut self, _display: u32, plan: &CapturePlan) -> Result<Frame, String> {
-        let window = target_windows(&self.0.package).into_iter().next().ok_or("no window of the target app")?;
-        let shot = a11y::screenshot(window.id, MAX_LONG_EDGE, a11y::A11yImageFormat::Jpeg { quality: JPEG_QUALITY }, SHOT_TIMEOUT)
-            .map_err(|e| format!("screenshot: {e}"))?;
+        let window = target_windows(&self.0.package)
+            .into_iter()
+            .next()
+            .ok_or("no window of the target app")?;
+        let shot = a11y::screenshot(
+            window.id,
+            MAX_LONG_EDGE,
+            a11y::A11yImageFormat::Jpeg { quality: JPEG_QUALITY },
+            SHOT_TIMEOUT,
+        )
+        .map_err(|e| format!("screenshot: {e}"))?;
         // The plan's region is the window plus the core's crop padding,
         // clipped to the screen; the shot is the window alone. Keep frame
         // pixels and screen points in step with the region the core maps.
@@ -147,7 +166,12 @@ impl Capture for AndroidCapture {
             self.0.scale.set(plan.region[2] / shot.width as f64);
         }
         let owner = (shot.package_name == self.0.package).then_some(self.0.binding);
-        Ok(Frame { jpeg: shot.bytes, width: shot.width, height: shot.height, owner })
+        Ok(Frame {
+            jpeg: shot.bytes,
+            width: shot.width,
+            height: shot.height,
+            owner,
+        })
     }
 }
 
@@ -184,7 +208,10 @@ pub fn role(n: &A11yNode) -> &'static str {
 }
 
 fn some(s: &Option<String>) -> Option<String> {
-    s.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(|t| t.chars().take(200).collect())
+    s.as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|t| t.chars().take(200).collect())
 }
 
 /// What a nameless clickable row says: its descendants' text, joined (as
@@ -205,14 +232,24 @@ fn to_frame(b: &A11yBounds, region: [f64; 4], frame: [u32; 2]) -> [i64; 4] {
     let sy = frame[1] as f64 / region[3].max(1.0);
     let x = ((b.left as f64 - region[0]) * sx).round() as i64;
     let y = ((b.top as f64 - region[1]) * sy).round() as i64;
-    [x, y, (b.width() as f64 * sx).round() as i64, (b.height() as f64 * sy).round() as i64]
+    [
+        x,
+        y,
+        (b.width() as f64 * sx).round() as i64,
+        (b.height() as f64 * sy).round() as i64,
+    ]
 }
 
 /// One window's tree as the core's nodes, with where each came from. Nodes
 /// that aren't shown, or have no area, are left out with their subtrees;
 /// password fields are marked secure (the core drops them and everything
 /// under them) and their text is never read.
-pub fn convert(tree: &A11yTree, owner: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> (Vec<AxNode>, Vec<(AxNode, u64, u32, Option<u32>)>) {
+pub fn convert(
+    tree: &A11yTree,
+    owner: TargetBinding,
+    region: [f64; 4],
+    frame: [u32; 2],
+) -> (Vec<AxNode>, Vec<(AxNode, u64, u32, Option<u32>)>) {
     let mut flat = Vec::new();
     fn build(
         tree: &A11yTree,
@@ -227,14 +264,25 @@ pub fn convert(tree: &A11yTree, owner: TargetBinding, region: [f64; 4], frame: [
             return None;
         }
         let role = role(n);
-        let text = if n.password || n.showing_hint { None } else { some(&n.text) };
+        let text = if n.password || n.showing_hint {
+            None
+        } else {
+            some(&n.text)
+        };
         let (title, value) = match role {
             "field" => (None, text.clone()),
             "checkbox" | "radio" => (text.clone(), Some(if n.checked { "on" } else { "off" }.to_string())),
-            _ => (text.clone().or_else(|| if n.clickable { inner_text(tree, index) } else { None }), None),
+            _ => (
+                text.clone()
+                    .or_else(|| if n.clickable { inner_text(tree, index) } else { None }),
+                None,
+            ),
         };
         let placeholder = some(&n.hint).or_else(|| if n.showing_hint { some(&n.text) } else { None });
-        let id = n.view_id.as_deref().map(|v| v.rsplit_once(":id/").map_or(v, |(_, s)| s).to_string());
+        let id = n
+            .view_id
+            .as_deref()
+            .map(|v| v.rsplit_once(":id/").map_or(v, |(_, s)| s).to_string());
         let mut node = AxNode {
             role: role.to_string(),
             title,
@@ -249,7 +297,10 @@ pub fn convert(tree: &A11yTree, owner: TargetBinding, region: [f64; 4], frame: [
             children: Vec::new(),
         };
         if !n.password {
-            node.children = tree.children(index).filter_map(|c| build(tree, c.index, owner, region, frame, flat)).collect();
+            node.children = tree
+                .children(index)
+                .filter_map(|c| build(tree, c.index, owner, region, frame, flat))
+                .collect();
         }
         let press = tree.pressable(index).map(|p| p.index);
         let mut leaf = node.clone();
@@ -281,7 +332,13 @@ impl Accessibility for AndroidAx {
             }
             let (r, flat) = convert(&tree, target, region, frame);
             roots.extend(r);
-            located.extend(flat.into_iter().map(|(n, tree, index, press)| Located { rect: n.rect, role: n.role, tree, index, press }));
+            located.extend(flat.into_iter().map(|(n, tree, index, press)| Located {
+                rect: n.rect,
+                role: n.role,
+                tree,
+                index,
+                press,
+            }));
         }
         *self.0.nodes.borrow_mut() = located;
         Ok(roots)
@@ -318,6 +375,14 @@ impl Accessibility for AndroidAx {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Touch {
     Gesture(A11yGesture),
+    /// A scroll: in drive mode the swipe, in background mode the scrollable
+    /// node under the point scrolls itself (no finger, no focus change).
+    Scroll {
+        swipe: A11yGesture,
+        x: f32,
+        y: f32,
+        forward: bool,
+    },
     Global(A11yGlobalAction),
     /// Text into the focused field of the bound app (appended).
     Text(String),
@@ -341,29 +406,54 @@ pub fn touches(events: &[PlannedEvent], scale: f64) -> Result<Vec<Touch>, String
                 let (x0, y0, button) = down.take().ok_or("bad_command: a release with nothing pressed")?;
                 let (x1, y1) = at.unwrap_or((x0, y0));
                 out.push(Touch::Gesture(if (x1 - x0).abs() < 1.0 && (y1 - y0).abs() < 1.0 {
-                    let ms = if button == Button::Right { LONG_PRESS_MS } else { a11y::TAP_MILLIS };
-                    A11yGesture::Tap { x: x0, y: y0, duration_ms: ms }
+                    let ms = if button == Button::Right {
+                        LONG_PRESS_MS
+                    } else {
+                        a11y::TAP_MILLIS
+                    };
+                    A11yGesture::Tap {
+                        x: x0,
+                        y: y0,
+                        duration_ms: ms,
+                    }
                 } else {
-                    A11yGesture::Drag { from_x: x0, from_y: y0, to_x: x1, to_y: y1, duration_ms: SWIPE_MS, hold_ms: 0 }
+                    A11yGesture::Drag {
+                        from_x: x0,
+                        from_y: y0,
+                        to_x: x1,
+                        to_y: y1,
+                        duration_ms: SWIPE_MS,
+                        hold_ms: 0,
+                    }
                 }));
             }
             PlannedEvent::Scroll { dx, dy } => {
                 let (x, y) = at.ok_or("bad_command: a scroll with no point")?;
                 // Showing what is further down moves the finger up.
                 let (tx, ty) = (x - (*dx as f64 * scale) as f32, y - (*dy as f64 * scale) as f32);
-                out.push(Touch::Gesture(A11yGesture::Drag {
+                let swipe = A11yGesture::Drag {
                     from_x: x,
                     from_y: y,
                     to_x: tx.max(1.0),
                     to_y: ty.max(1.0),
                     duration_ms: SWIPE_MS,
                     hold_ms: 150,
-                }));
+                };
+                out.push(Touch::Scroll {
+                    swipe,
+                    x,
+                    y,
+                    forward: *dy > 0 || (*dy == 0 && *dx > 0),
+                });
             }
             PlannedEvent::KeyDown { key } => match key.as_str() {
                 "escape" | "esc" | "back" => out.push(Touch::Global(A11yGlobalAction::Back)),
                 "home" => out.push(Touch::Global(A11yGlobalAction::Home)),
-                k => return Err(format!("bad_command: no {k} key on Android (escape is Back, home is Home; tap on-screen buttons)")),
+                k => {
+                    return Err(format!(
+                        "bad_command: no {k} key on Android (escape is Back, home is Home; tap on-screen buttons)"
+                    ));
+                }
             },
             PlannedEvent::KeyUp { .. } => {}
             PlannedEvent::Unicode { text } => out.push(Touch::Text(text.clone())),
@@ -379,6 +469,42 @@ pub fn touches(events: &[PlannedEvent], scale: f64) -> Result<Vec<Touch>, String
 pub struct AndroidInput(Shared);
 
 impl AndroidInput {
+    /// The bound app's scrollable node under (x, y) scrolls itself (the
+    /// smallest one, so a carousel inside a page wins); with none under the
+    /// point, the largest. Most apps move a page.
+    fn scroll_node(&self, x: f32, y: f32, forward: bool) -> Result<(), String> {
+        let (x, y) = (x as i32, y as i32);
+        let mut best: Option<(i64, bool, u64, u32)> = None; // (area, under the point, tree, node)
+        for w in target_windows(&self.0.package) {
+            let Ok(tree) = a11y::tree(w.id) else { continue };
+            for (i, n) in tree.nodes.iter().enumerate() {
+                if !n.scrollable || !n.shown || n.bounds.is_empty() {
+                    continue;
+                }
+                let b = &n.bounds;
+                let under = b.left <= x && x < b.right && b.top <= y && y < b.bottom;
+                let area = b.width() as i64 * b.height() as i64;
+                let better = match best {
+                    None => true,
+                    Some((a, u, ..)) => (under && !u) || (under == u && if under { area < a } else { area > a }),
+                };
+                if better {
+                    best = Some((area, under, tree.id, i as u32));
+                }
+            }
+        }
+        let (_, _, tree, node) = best.ok_or("bad_command: nothing scrolls here")?;
+        let action = if forward {
+            A11yAction::ScrollForward
+        } else {
+            A11yAction::ScrollBackward
+        };
+        a11y::perform(tree, node, action).map_err(|e| match e {
+            a11y::A11yError::Gone => "stale_target".to_string(),
+            e => format!("accessibility: {e}"),
+        })
+    }
+
     /// Append text to the bound app's focused editable field (SetText).
     fn type_text(&self, text: &str) -> Result<(), String> {
         for w in target_windows(&self.0.package) {
@@ -387,7 +513,11 @@ impl AndroidInput {
                 if n.password {
                     return Err("bad_command: the focused field is a password field".into());
                 }
-                let before = if n.showing_hint { String::new() } else { n.text.clone().unwrap_or_default() };
+                let before = if n.showing_hint {
+                    String::new()
+                } else {
+                    n.text.clone().unwrap_or_default()
+                };
                 return a11y::perform(tree.id, n.index, A11yAction::SetText { text: before + text })
                     .map_err(|e| format!("accessibility: {e}"));
             }
@@ -396,11 +526,20 @@ impl AndroidInput {
     }
 
     fn on_target(&self) -> Result<(), String> {
-        match a11y::windows().into_iter().find(|w| w.kind == A11yWindowKind::Application && w.focused) {
-            Some(w) if w.package_name.as_deref() == Some(self.0.package.as_str()) => Ok(()),
-            _ => Err("off_target_window: the bound app is not in front".into()),
+        if in_front(&self.0.package) {
+            Ok(())
+        } else {
+            Err("off_target_window: the bound app is not in front".into())
         }
     }
+}
+
+/// Whether `package` owns the focused application window.
+pub fn in_front(package: &str) -> bool {
+    a11y::windows()
+        .into_iter()
+        .find(|w| w.kind == A11yWindowKind::Application && w.focused)
+        .is_some_and(|w| w.package_name.as_deref() == Some(package))
 }
 
 impl Input for AndroidInput {
@@ -408,7 +547,12 @@ impl Input for AndroidInput {
         "android-accessibility"
     }
 
-    fn post(&mut self, events: &[PlannedEvent], mode: Mode, target: Option<TargetBinding>) -> Result<&'static str, String> {
+    fn post(
+        &mut self,
+        events: &[PlannedEvent],
+        mode: Mode,
+        target: Option<TargetBinding>,
+    ) -> Result<&'static str, String> {
         if target != Some(self.0.binding) {
             return Err("no_target_app".into());
         }
@@ -417,7 +561,7 @@ impl Input for AndroidInput {
         // focused field go through accessibility; taps and swipes are drive.
         if mode == Mode::Background && list.iter().any(|t| matches!(t, Touch::Gesture(_))) {
             return Err(
-                "bad_command: background mode on Android acts through accessibility only: use press #N or type #N, or drive mode for taps"
+                "bad_command: background mode on Android acts through accessibility only: use press #N, type #N or scroll, or drive mode for taps"
                     .into(),
             );
         }
@@ -428,6 +572,14 @@ impl Input for AndroidInput {
                 Touch::Gesture(g) => {
                     a11y::gesture_wait(g, GESTURE_TIMEOUT).map_err(|e| format!("gesture: {e}"))?;
                     via = "hid-events";
+                }
+                Touch::Scroll { swipe, .. } if mode != Mode::Background => {
+                    a11y::gesture_wait(swipe, GESTURE_TIMEOUT).map_err(|e| format!("gesture: {e}"))?;
+                    via = "hid-events";
+                }
+                Touch::Scroll { x, y, forward, .. } => {
+                    self.scroll_node(x, y, forward)?;
+                    via = "ax-press";
                 }
                 Touch::Global(g) => {
                     if !a11y::global_action(g) {
@@ -458,7 +610,12 @@ mod tests {
             shown: true,
             visible: true,
             enabled: true,
-            bounds: A11yBounds { left: 0, top: 0, right: 1080, bottom: 2400 },
+            bounds: A11yBounds {
+                left: 0,
+                top: 0,
+                right: 1080,
+                bottom: 2400,
+            },
             ..Default::default()
         };
         f(&mut n);
@@ -478,24 +635,44 @@ mod tests {
                 node(1, Some(0), 1, |n| {
                     n.clickable = true;
                     n.class_name = Some("android.widget.LinearLayout".into());
-                    n.bounds = A11yBounds { left: 0, top: 200, right: 1080, bottom: 400 };
+                    n.bounds = A11yBounds {
+                        left: 0,
+                        top: 200,
+                        right: 1080,
+                        bottom: 400,
+                    };
                 }),
                 node(2, Some(1), 2, |n| {
                     n.text = Some("Network & internet".into());
-                    n.bounds = A11yBounds { left: 100, top: 220, right: 900, bottom: 300 };
+                    n.bounds = A11yBounds {
+                        left: 100,
+                        top: 220,
+                        right: 900,
+                        bottom: 300,
+                    };
                 }),
                 node(3, Some(0), 1, |n| {
                     n.editable = true;
                     n.password = true;
                     n.text = Some("hunter2".into());
-                    n.bounds = A11yBounds { left: 0, top: 500, right: 1080, bottom: 600 };
+                    n.bounds = A11yBounds {
+                        left: 0,
+                        top: 500,
+                        right: 1080,
+                        bottom: 600,
+                    };
                 }),
                 node(4, Some(0), 1, |n| {
                     n.editable = true;
                     n.showing_hint = true;
                     n.text = Some("Search settings".into());
                     n.view_id = Some("com.example:id/search".into());
-                    n.bounds = A11yBounds { left: 0, top: 50, right: 1080, bottom: 150 };
+                    n.bounds = A11yBounds {
+                        left: 0,
+                        top: 50,
+                        right: 1080,
+                        bottom: 150,
+                    };
                 }),
                 node(5, Some(0), 1, |n| {
                     n.visible = false;
@@ -539,14 +716,38 @@ mod tests {
     fn lines_become_taps_long_presses_swipes_and_back() {
         use freefall_client_core::lines::parse;
         use freefall_client_core::plan::{Mapping, plan};
-        let map = Mapping { region: [0.0, 0.0, 1080.0, 2400.0], frame: [540, 1200] };
+        let map = Mapping {
+            region: [0.0, 0.0, 1080.0, 2400.0],
+            frame: [540, 1200],
+        };
         let t = |line: &str| touches(&plan(&parse(line).unwrap(), &map).unwrap(), 2.0).unwrap();
-        assert_eq!(t("click 100 200"), [Touch::Gesture(A11yGesture::Tap { x: 201.0, y: 401.0, duration_ms: a11y::TAP_MILLIS })]);
-        assert_eq!(t("click 100 200 right"), [Touch::Gesture(A11yGesture::Tap { x: 201.0, y: 401.0, duration_ms: LONG_PRESS_MS })]);
+        assert_eq!(
+            t("click 100 200"),
+            [Touch::Gesture(A11yGesture::Tap {
+                x: 201.0,
+                y: 401.0,
+                duration_ms: a11y::TAP_MILLIS
+            })]
+        );
+        assert_eq!(
+            t("click 100 200 right"),
+            [Touch::Gesture(A11yGesture::Tap {
+                x: 201.0,
+                y: 401.0,
+                duration_ms: LONG_PRESS_MS
+            })]
+        );
         assert_eq!(t("double 100 200").len(), 2);
         assert!(matches!(t("drag 10 10 10 500")[0], Touch::Gesture(A11yGesture::Drag { to_y, .. }) if to_y == 1001.0));
         // Scrolling down 300 frame pixels: the finger goes up 600 screen pixels.
-        assert!(matches!(t("scroll 270 900 0 300")[0], Touch::Gesture(A11yGesture::Drag { from_y, to_y, .. }) if from_y == 1801.0 && to_y == 1201.0));
+        assert!(matches!(
+            t("scroll 270 900 0 300")[0],
+            Touch::Scroll { swipe: A11yGesture::Drag { from_y, to_y, .. }, forward: true, .. } if from_y == 1801.0 && to_y == 1201.0
+        ));
+        assert!(matches!(
+            t("scroll 270 900 0 -300")[0],
+            Touch::Scroll { forward: false, .. }
+        ));
         assert_eq!(t("press escape"), [Touch::Global(A11yGlobalAction::Back)]);
         assert_eq!(t("press home"), [Touch::Global(A11yGlobalAction::Home)]);
         assert_eq!(t("type \"hi\""), [Touch::Text("hi".into())]);

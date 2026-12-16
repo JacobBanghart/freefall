@@ -66,7 +66,9 @@ pub fn start() {
 fn read_config() -> Option<Value> {
     let path = ferrotwin::platform::data_dir().join("freefall.json");
     let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).map_err(|e| log::warn!("freefall: freefall.json: {e}")).ok()
+    serde_json::from_str(&text)
+        .map_err(|e| log::warn!("freefall: freefall.json: {e}"))
+        .ok()
 }
 
 /// Shows (or with "" clears) a confirmation the session waits on.
@@ -79,7 +81,11 @@ pub(crate) fn show_confirm(summary: &str) {
 }
 
 fn send(cmd: Cmd) -> bool {
-    SESSION.lock().unwrap().as_ref().is_some_and(|s| s.cmds.send(cmd).is_ok())
+    SESSION
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|s| s.cmds.send(cmd).is_ok())
 }
 
 /// Stop from anywhere: the session stops for good and the microphone ends.
@@ -96,6 +102,28 @@ fn stop_mic() {
         stop.stop();
     }
     ferrotwin_microphone::stop_foreground();
+}
+
+/// A WAV file into Live as if spoken, after Live has had a moment to connect.
+fn play_wav(path: std::path::PathBuf, cmds: Sender<Cmd>) {
+    std::thread::spawn(move || {
+        match std::fs::read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|b| audio::read_wav(&b))
+        {
+            Ok((pcm, rate)) => {
+                let pcm24 = audio::Upsampler::default().convert(&pcm, rate);
+                log::info!(
+                    "freefall: playing {} ({:.1} s at {rate} Hz) into Live",
+                    path.display(),
+                    pcm.len() as f64 / rate as f64
+                );
+                std::thread::sleep(Duration::from_secs(3));
+                agent::play_recording(cmds, pcm24, Duration::from_secs(8));
+            }
+            Err(e) => log::warn!("freefall: recording {}: {e}", path.display()),
+        }
+    });
 }
 
 /// The microphone into Live: 16 kHz from the recorder, 24 kHz on the wire.
@@ -141,6 +169,8 @@ ferrotwin::screen! {
         log: String,
         /// From freefall.json: a recording played into Live instead of the microphone.
         recording: String,
+        /// From freefall.json: a request the phone's text to speech says into Live.
+        spoken_request: String,
         provider: String,
         autostart_request: String,
         autostart_live: bool,
@@ -223,19 +253,20 @@ ferrotwin::screen! {
             let Some(cmds) = cmds else { return };
             if !self.recording.is_empty() {
                 let path = ferrotwin::platform::data_dir().join(&self.recording);
-                match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| audio::read_wav(&b)) {
-                    Ok((pcm, rate)) => {
-                        let pcm24 = audio::Upsampler::default().convert(&pcm, rate);
-                        // Give Live a moment to connect before the request.
-                        let cmds2 = cmds.clone();
-                        std::thread::spawn(move || {
-                            std::thread::sleep(Duration::from_secs(3));
-                            agent::play_recording(cmds2, pcm24, Duration::from_secs(8));
-                        });
-                        self.status = format!("Live: playing {}", self.recording);
-                    }
-                    Err(e) => self.status = format!("recording: {e}"),
-                }
+                play_wav(path, cmds);
+                self.status = format!("Live: playing {}", self.recording);
+                return;
+            }
+            if !self.spoken_request.is_empty() {
+                // The phone's own text to speech says the request into a file,
+                // which then plays into Live as if spoken (emulator tests).
+                let path = ferrotwin::platform::data_dir().join("spoken-request.wav");
+                let file = path.display().to_string();
+                ferrotwin_speech::synthesize_to_file(&self.spoken_request, &file, Some("en-US"), move |end| {
+                    log::info!("freefall: spoken request synthesized: {end:?}");
+                    play_wav(path, cmds);
+                });
+                self.status = "Live: saying the request".into();
                 return;
             }
             if ferrotwin_microphone::permission() != MicPermission::Granted {
@@ -322,7 +353,11 @@ impl Home {
     fn refresh_status(&mut self, up: bool) {
         self.accessibility_on = up;
         if !self.running {
-            self.status = if up { "Ready".into() } else { "Accessibility is off".into() };
+            self.status = if up {
+                "Ready".into()
+            } else {
+                "Accessibility is off".into()
+            };
         }
         // An autostart from freefall.json waits for the service.
         if up && !self.running && (!self.autostart_request.is_empty() || self.autostart_live) {
@@ -357,12 +392,17 @@ impl Home {
             self.mode = MODES.iter().position(|x| *x == m).unwrap_or(0) as u32;
         }
         self.recording = s("recording").unwrap_or_default();
+        self.spoken_request = s("spoken_request").unwrap_or_default();
         self.provider = s("provider").unwrap_or_default();
         if cfg.get("autostart").and_then(Value::as_bool) == Some(true) {
             self.autostart_request = s("request").unwrap_or_default();
             self.autostart_live = cfg.get("live").and_then(Value::as_bool) == Some(true);
         }
-        log::info!("freefall: config: {} in {:?}", self.app_package, MODES[self.mode.min(2) as usize]);
+        log::info!(
+            "freefall: config: {} in {:?}",
+            self.app_package,
+            MODES[self.mode.min(2) as usize]
+        );
     }
 
     fn apply(&mut self, u: Update) {

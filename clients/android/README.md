@@ -104,7 +104,7 @@ screen in front, the log shows `no frame` and the front windows.
   readable, and an app first seen in front (the home screen) joins them. `open "App"` launches an
   app by its name. Everything Freefall sees goes to the brain's models.
 
-While a session runs, the screen's edge glows green. The glow is an accessibility overlay
+While Freefall is at work (Live listening, or a task running), the screen's edge glows green; connected and idle, it doesn't. The glow is an accessibility overlay
 (ferrotwin's `edge_glow`): it takes no touches and is never in a frame or an element table.
 
 Start Live turns on the mic while Freefall is in front, because Android silences a mic started from

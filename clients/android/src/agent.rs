@@ -64,6 +64,8 @@ pub enum Update {
     Status(String),
     Log(String),
     Live(bool),
+    /// A task is running (true) or none is (false).
+    Busy(bool),
     Ended(String),
 }
 
@@ -158,6 +160,8 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
     let mut shown_said = 0;
     let mut sent_frames = 0u32;
     let mut no_frame_logged = false;
+    // The tasks the brain says are active now.
+    let mut running = std::collections::HashSet::new();
     // Gemini sends what it hears as growing partials and may never mark one
     // final: the latest is logged once, when it is final or the agent answers.
     let mut heard = String::new();
@@ -273,6 +277,14 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                 }
                 BrainEvent::TaskUpdated(t) => {
                     say(ui, format!("task {} {}: {}", t.task_id, t.state, t.title));
+                    // Busy while any task is active (a queued one doesn't end it).
+                    let id = t.task_id.to_string();
+                    if t.state == "active" {
+                        running.insert(id);
+                    } else {
+                        running.remove(&id);
+                    }
+                    ui(Update::Busy(!running.is_empty()));
                     // Freefall never sees its own screen, and with one app only
                     // that app: a task started here (or by voice) brings it.
                     if t.state == "active" {

@@ -29,7 +29,7 @@ pub mod voice;
 
 use agent::{Cmd, Settings, Update};
 
-/// The edge glow while a session runs (ARGB): the icon's light green.
+/// The edge glow while Freefall is at work (ARGB): the icon's light green.
 const GLOW: u32 = 0xF0_5E_E0_B5;
 use backends::Reach;
 
@@ -224,6 +224,10 @@ ferrotwin::screen! {
         request: String,
         running: bool,
         live: bool,
+        /// A task is running (the brain's task.updated says active).
+        busy: bool,
+        /// The edge glow is on: while Live listens or a task runs.
+        glowing: bool,
         has_confirm: bool,
         confirm: String,
         log: String,
@@ -319,8 +323,6 @@ ferrotwin::screen! {
             let handle = agent::spawn(settings, |u| HomeModel::shared().update(move |h| h.apply(u)));
             *SESSION.lock().unwrap() = Some(handle);
             self.running = true;
-            // While a session runs, the screen's edge glows: Freefall is at work.
-            ferrotwin_accessibility::edge_glow(Some(GLOW));
             self.log.clear();
         }
 
@@ -554,14 +556,26 @@ impl Home {
                     stop_mic();
                 }
             }
+            Update::Busy(on) => self.busy = on,
             Update::Ended(reason) => {
-                ferrotwin_accessibility::edge_glow(None);
                 self.status = reason;
                 self.running = false;
                 self.live = false;
+                self.busy = false;
                 self.has_confirm = false;
                 *SESSION.lock().unwrap() = None;
             }
+        }
+        self.sync_glow();
+    }
+
+    /// The screen's edge glows while Freefall is at work: Live listening, or
+    /// a task running. Connected and idle, it doesn't.
+    fn sync_glow(&mut self) {
+        let on = self.running && (self.live || self.busy);
+        if on != self.glowing {
+            self.glowing = on;
+            ferrotwin_accessibility::edge_glow(on.then_some(GLOW));
         }
     }
 

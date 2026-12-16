@@ -34,7 +34,7 @@ another package or once the package is uninstalled.
 cd clients/android
 mise trust && mise install                     # Rust 1.100.1 with Android targets, JDK 17, SDK, cargo-ndk
 cargo install --locked --git https://github.com/JacobBanghart/ferrotwin \
-  --rev 0c990f2ad5bceb0f3c9f414b1d1be316f3dc2447 ferrotwin-cli
+  --rev e9dc96cfc943604bf0dc910bf25c2408a563757a ferrotwin-cli
 cargo test                                     # host tests: tree mapping, gestures, audio
 ferrotwin build android --abis x86_64          # debug APK for the emulator
 ```

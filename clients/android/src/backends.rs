@@ -139,9 +139,20 @@ pub fn find_app(apps: &[(String, String)], name: &str) -> Option<(String, String
             .min_by_key(|(_, l)| l.len())
             .cloned()
     };
+    // "Google Keep" is "Keep Notes" on the phone: without the maker's name
+    // and "app", every word left in the label or the package name.
+    let words: Vec<&str> = want
+        .split_whitespace()
+        .filter(|w| !matches!(*w, "google" | "samsung" | "microsoft" | "the" | "app"))
+        .collect();
     pick(&|p, l| l == want || p == want)
         .or_else(|| pick(&|_, l| l.starts_with(&want)))
         .or_else(|| pick(&|_, l| l.contains(&want)))
+        .or_else(|| {
+            (!words.is_empty())
+                .then(|| pick(&|p, l| words.iter().all(|w| l.contains(w) || p.split('.').any(|s| s == *w))))
+                .flatten()
+        })
 }
 
 pub fn backends(reach: &Reach) -> (Backends, Shared) {
@@ -467,6 +478,11 @@ impl Accessibility for AndroidAx {
             .find(|l| l.role == element.role && l.rect == [element.x, element.y, element.w, element.h])
             .cloned()
             .ok_or("stale_target")?;
+        if let AxAction::Insert(text) = action
+            && found.role != "field"
+        {
+            return type_through(&self.0, &found, text);
+        }
         let (node, a, via) = match action {
             AxAction::Press => (found.press.unwrap_or(found.index), A11yAction::Click, "ax-press"),
             AxAction::Focus => (found.index, A11yAction::Focus, "ax-focus"),
@@ -497,6 +513,8 @@ pub enum Touch {
     Global(A11yGlobalAction),
     /// Text into the focused field of the bound app (appended).
     Text(String),
+    /// The keyboard's Enter on that field: search, go, send.
+    Enter,
     Sleep(u64),
 }
 
@@ -560,9 +578,10 @@ pub fn touches(events: &[PlannedEvent], scale: f64) -> Result<Vec<Touch>, String
             PlannedEvent::KeyDown { key } => match key.as_str() {
                 "escape" | "esc" | "back" => out.push(Touch::Global(A11yGlobalAction::Back)),
                 "home" => out.push(Touch::Global(A11yGlobalAction::Home)),
+                "enter" | "return" => out.push(Touch::Enter),
                 k => {
                     return Err(format!(
-                        "bad_command: no {k} key on Android (escape is Back, home is Home; tap on-screen buttons)"
+                        "bad_command: no {k} key on Android (escape is Back, home is Home, enter is the keyboard's Enter on the focused field; tap on-screen buttons)"
                     ));
                 }
             },
@@ -617,6 +636,25 @@ impl AndroidInput {
         })
     }
 
+    /// The keyboard's Enter (search, go, send) on the bound app's focused
+    /// text field. Never anywhere else: with no field focused there is nothing
+    /// to press it on.
+    fn enter(&self) -> Result<(), String> {
+        let package = self.0.package().unwrap_or_default();
+        for w in target_windows(&package) {
+            let Ok(tree) = a11y::tree(w.id) else { continue };
+            if let Some(n) = tree.nodes.iter().find(|n| n.focused && n.editable && n.shown) {
+                return a11y::perform(tree.id, n.index, A11yAction::ImeEnter).map_err(|e| match e {
+                    a11y::A11yError::Refused => {
+                        "bad_command: the field takes no Enter (Android 11 or later); tap the app's search or send button".to_string()
+                    }
+                    e => format!("accessibility: {e}"),
+                });
+            }
+        }
+        Err("bad_command: no focused text field in the app for Enter; tap one first".into())
+    }
+
     /// Append text to the bound app's focused editable field (SetText).
     fn type_text(&self, text: &str) -> Result<(), String> {
         let package = self.0.package().unwrap_or_default();
@@ -651,6 +689,36 @@ impl AndroidInput {
         }
     }
 }
+
+/// Typing into something that is not a text box: many apps show a search
+/// bar that is a button opening a search screen. Tap it, wait for a text
+/// box to take focus, and type there (replacing what it held).
+fn type_through(shared: &Shared, found: &Located, text: &str) -> Result<&'static str, String> {
+    a11y::perform(found.tree, found.press.unwrap_or(found.index), A11yAction::Click).map_err(|e| match e {
+        a11y::A11yError::Gone => "stale_target".to_string(),
+        e => format!("accessibility: {e}"),
+    })?;
+    let package = shared.package().unwrap_or_default();
+    let until = std::time::Instant::now() + Duration::from_millis(2500);
+    loop {
+        std::thread::sleep(Duration::from_millis(150));
+        for w in target_windows(&package) {
+            let Ok(tree) = a11y::tree(w.id) else { continue };
+            if let Some(n) = tree.nodes.iter().find(|n| n.focused && n.editable && n.shown) {
+                if n.password {
+                    return Err("bad_command: the focused field is a password field".into());
+                }
+                a11y::perform(tree.id, n.index, A11yAction::SetText { text: text.to_string() })
+                    .map_err(|e| format!("accessibility: {e}"))?;
+                return Ok("ax-value");
+            }
+        }
+        if std::time::Instant::now() >= until {
+            return Err("bad_command: that element is not a text field, and tapping it focused none".into());
+        }
+    }
+}
+
 
 /// Whether `package` owns the focused application window.
 pub fn in_front(package: &str) -> bool {
@@ -738,6 +806,10 @@ impl Input for AndroidInput {
                 Touch::Text(text) => {
                     self.type_text(&text)?;
                     via = "ax-value";
+                }
+                Touch::Enter => {
+                    self.enter()?;
+                    via = "ax-press";
                 }
                 Touch::Sleep(ms) => std::thread::sleep(Duration::from_millis(ms)),
             }
@@ -877,6 +949,9 @@ mod tests {
         assert_eq!(find(" instacart ").as_deref(), Some("com.instacart.client"));
         assert_eq!(find("Keep").as_deref(), Some("com.google.android.keep"));
         assert_eq!(find("notes").as_deref(), Some("com.google.android.keep"));
+        assert_eq!(find("Google Keep").as_deref(), Some("com.google.android.keep"));
+        assert_eq!(find("the Instacart app").as_deref(), Some("com.instacart.client"));
+        assert_eq!(find("Google"), None);
         assert_eq!(find("settings").as_deref(), Some("com.android.settings"));
         assert_eq!(find("com.instacart.client").as_deref(), Some("com.instacart.client"));
         assert_eq!(find("Freefall"), None);
@@ -924,6 +999,7 @@ mod tests {
         assert_eq!(t("press escape"), [Touch::Global(A11yGlobalAction::Back)]);
         assert_eq!(t("press home"), [Touch::Global(A11yGlobalAction::Home)]);
         assert_eq!(t("type \"hi\""), [Touch::Text("hi".into())]);
+        assert_eq!(t("press enter"), [Touch::Enter]);
         assert!(touches(&plan(&parse("press cmd+t").unwrap(), &map).unwrap(), 1.0).is_err());
         assert!(touches(&plan(&parse("hold mouse").unwrap(), &map).unwrap(), 1.0).is_err());
     }

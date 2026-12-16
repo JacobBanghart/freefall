@@ -46,3 +46,17 @@ def test_android_typing_a_phrase_asks_nothing_but_checkout_still_asks():
     for title, action in (("Add to cart", "allow"), ("Checkout", "confirm"), ("Place order", "confirm")):
         t = parse_table(payload(dict(n=1, role="AXButton", title=title, x=2, y=40, w=200, h=20)))
         assert asyncio.run(gate.check(parse_line("press #1", elements=t), None, SHOPPING)).action == action, title
+
+
+def test_a_buy_it_again_badge_is_not_a_purchase_but_buy_now_still_asks():
+    # Instacart's product cards read "Best seller · Buy it again · $34.49 ·
+    # Charmin…": tapping one opens the product, it buys nothing.
+    gate = SafetyGate(LocalDecider(), platform="android")
+    for title, action in (
+        ("Best seller · Buy it again · $34.49 · Charmin Ultra Soft", "allow"),
+        ("Buy them again", "allow"),
+        ("Buy now", "confirm"),
+        ("Buy it", "confirm"),
+    ):
+        t = parse_table(payload(dict(n=1, role="AXButton", title=title, x=2, y=40, w=200, h=20)))
+        assert asyncio.run(gate.check(parse_line("press #1", elements=t), None, SHOPPING)).action == action, title

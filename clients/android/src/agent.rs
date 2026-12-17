@@ -42,6 +42,9 @@ pub struct Settings {
     /// starts first: the microphone must start while Freefall is on screen
     /// (Android refuses it from the background), then `Cmd::OpenApp`.
     pub open_app: bool,
+    /// Emulator test suites only (freefall.json "auto_answer"): answer every
+    /// Approve/Deny at once, yes or no, instead of waiting for a tap.
+    pub auto_answer: Option<bool>,
 }
 
 /// What the UI sends the session.
@@ -298,6 +301,11 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                             say(ui, format!("agent: {}", t.text));
                         }
                     }
+                }
+                BrainEvent::ConfirmRequest(r) if !c.stopped() && s.auto_answer.is_some() => {
+                    let approved = s.auto_answer == Some(true);
+                    say(ui, format!("confirm? {} (auto-answered {approved})", r.summary));
+                    c.answer_confirm(approved)?;
                 }
                 BrainEvent::ConfirmRequest(r) if !c.stopped() => {
                     // The bound app is in front: Freefall comes forward to ask.

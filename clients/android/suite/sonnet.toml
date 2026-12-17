@@ -1,0 +1,7 @@
+# The suite's baseline: the Android app's brain config (~/.freefall/android/claude.toml)
+# without self-reports, so suite failures don't land in T3.
+provider = "anthropic:claude-sonnet-5-5"
+decider = "local"
+grounder = "gemini-computer-use:gemini-4-hydrogen"
+max_turns = 100
+max_seconds = 600

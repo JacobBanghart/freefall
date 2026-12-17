@@ -258,6 +258,9 @@ ferrotwin::screen! {
         recording: String,
         /// From freefall.json: a request the phone's text to speech says into Live.
         spoken_request: String,
+        /// From freefall.json, emulator suites only: "yes" or "no" answers every
+        /// Approve/Deny at once.
+        auto_answer: String,
         provider: String,
         /// From freefall.json `"speak": false`: Live answers in text only.
         silent: bool,
@@ -351,6 +354,11 @@ ferrotwin::screen! {
                 speak: !self.silent,
                 token: (!self.token.is_empty()).then(|| self.token.clone()),
                 open_app,
+                auto_answer: match self.auto_answer.as_str() {
+                    "yes" => Some(true),
+                    "no" => Some(false),
+                    _ => None,
+                },
             };
             let handle = agent::spawn(settings, |u| HomeModel::shared().update(move |h| h.apply(u)));
             *SESSION.lock().unwrap() = Some(handle);
@@ -593,6 +601,7 @@ impl Home {
         }
         self.recording = s("recording").unwrap_or_default();
         self.spoken_request = s("spoken_request").unwrap_or_default();
+        self.auto_answer = s("auto_answer").unwrap_or_default();
         self.provider = s("provider").unwrap_or_default();
         self.silent = cfg.get("speak").and_then(Value::as_bool) == Some(false);
         self.token = s("token").unwrap_or_default();

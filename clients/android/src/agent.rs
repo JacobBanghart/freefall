@@ -417,7 +417,10 @@ fn run(
                 BrainEvent::Error(e) => {
                     say(ui, format!("brain error {}: {}", e.code, e.message));
                     // Not the user's own Stop: Freefall comes forward and says why.
-                    let ends_task = matches!(e.code.as_str(), "max_turns" | "timeout" | "stuck" | "stopped" | "error" | "unverified");
+                    let ends_task = matches!(
+                        e.code.as_str(),
+                        "max_turns" | "timeout" | "stuck" | "stopped" | "error" | "unverified" | "instant"
+                    );
                     if ends_task && !c.stopped() && !e.message.is_empty() {
                         ui(Update::Stopped(e.message.clone()));
                         if let Err(err) = ferrotwin_apps::launch(APP_ID) {

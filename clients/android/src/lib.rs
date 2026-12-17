@@ -55,7 +55,10 @@ pub fn start() {
     // The accessibility button (on top of every app) stops a session; with
     // none running it opens Freefall.
     ferrotwin_accessibility::on_button(|| {
-        if SESSION.lock().unwrap().is_some() {
+        if backends::agent_just_touched() {
+            // The model's own tap landed on the button: not the user's Stop.
+            log::info!("freefall: accessibility button pressed by the agent's tap: ignored");
+        } else if SESSION.lock().unwrap().is_some() {
             log::info!("freefall: accessibility button: stop");
             stop_session();
         } else if let Err(e) = ferrotwin_apps::launch(agent::APP_ID) {

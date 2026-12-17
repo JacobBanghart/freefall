@@ -19,9 +19,29 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ferrotwin_accessibility as a11y;
+
+/// When the agent's last tap or swipe ended (ms since the epoch). The floating
+/// accessibility button, Freefall's Stop, sits on top of every app: a tap the
+/// model aims near it presses it, and that must not stop the task.
+static LAST_GESTURE_MS: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+fn mark_gesture() {
+    LAST_GESTURE_MS.store(now_ms(), Ordering::Relaxed);
+}
+
+/// The agent touched the screen within the last second: an accessibility
+/// button press now is its tap, not the user's Stop.
+pub fn agent_just_touched() -> bool {
+    now_ms().saturating_sub(LAST_GESTURE_MS.load(Ordering::Relaxed)) < 1000
+}
 use ferrotwin_accessibility::{
     A11yAction, A11yBounds, A11yGesture, A11yGlobalAction, A11yNode, A11yTree, A11yWindowKind,
 };
@@ -841,11 +861,17 @@ impl Input for AndroidInput {
         for t in list {
             match t {
                 Touch::Gesture(g) => {
-                    a11y::gesture_wait(g, GESTURE_TIMEOUT).map_err(|e| format!("gesture: {e}"))?;
+                    mark_gesture();
+                    let r = a11y::gesture_wait(g, GESTURE_TIMEOUT);
+                    mark_gesture();
+                    r.map_err(|e| format!("gesture: {e}"))?;
                     via = "hid-events";
                 }
                 Touch::Scroll { swipe, .. } if mode != Mode::Background => {
-                    a11y::gesture_wait(swipe, GESTURE_TIMEOUT).map_err(|e| format!("gesture: {e}"))?;
+                    mark_gesture();
+                    let r = a11y::gesture_wait(swipe, GESTURE_TIMEOUT);
+                    mark_gesture();
+                    r.map_err(|e| format!("gesture: {e}"))?;
                     via = "hid-events";
                 }
                 Touch::Scroll { x, y, forward, .. } => {

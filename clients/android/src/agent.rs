@@ -434,9 +434,11 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
     }
 }
 
-/// The agent's line asks the user something.
+/// The agent's line asks the user something: a sentence in it ends in a
+/// question mark ("Should I do that? Reply yes or skip.").
 pub(crate) fn is_question(line: &str) -> bool {
-    line.trim_end().ends_with('?')
+    let line = line.trim_end();
+    line.ends_with('?') || line.contains("? ")
 }
 
 fn say(ui: &impl Fn(Update), line: String) {
@@ -516,6 +518,7 @@ mod tests {
     #[test]
     fn a_line_ending_in_a_question_mark_asks() {
         assert!(is_question("First one: turn off Block offensive words. Should I make this change? "));
+        assert!(is_question("First change: turn off Block offensive words. Should I do that? Reply yes or skip."));
         assert!(!is_question("Done: the setting is off."));
     }
 }

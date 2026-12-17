@@ -1050,26 +1050,15 @@ class Session:
                 await self.emit("error", code=result.status, message=message)
         except TimeoutError:
             message = TIMEOUT_MESSAGE
-            # The run was cut mid-turn, before it could log its own end.
-            if self.telemetry:
-                self.telemetry.event(
-                    "run_done",
-                    status="timeout",
-                    summary=message,
-                    turns=getattr(b, "turns_run", 0),
-                    commands=0,
-                    error=None,
-                    max_turns=getattr(getattr(b, "cfg", None), "max_turns", None),
-                    max_seconds=self.cfg.max_seconds,
-                    **(b.run_config() if hasattr(b, "run_config") else {}),
-                    usage=dict(getattr(b, "usage", None) or {}),
-                )
+            self._log_cut_run(b, "timeout", message)
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
             log(f"task {t.id} timeout: {message}")
             self.report("task timeout", task=t.title, outcome=message, brain=b)
             await self.emit("error", code="timeout", message=message)
         except asyncio.CancelledError:
+            # Stopped by the user, or the client went away.
+            self._log_cut_run(b, "cancelled", "stopped before it finished")
             await self._cancelled_job(t)
             raise
         except Exception as exc:
@@ -1079,6 +1068,25 @@ class Session:
         self.current = None
         await self.publish_tasks(t.id, candidate)
         await self.label("Listening")
+
+    def _log_cut_run(self, b, status, summary):
+        """A run cut mid-turn (timeout, stop, disconnect) never logs its own
+        end: log it here, so every run counts in `freefall runs-stats`."""
+        if not self.telemetry or getattr(b, "run_logged", False):
+            return
+        b.run_logged = True
+        self.telemetry.event(
+            "run_done",
+            status=status,
+            summary=summary,
+            turns=getattr(b, "turns_run", 0),
+            commands=0,
+            error=None,
+            max_turns=getattr(getattr(b, "cfg", None), "max_turns", None),
+            max_seconds=self.cfg.max_seconds,
+            **(b.run_config() if hasattr(b, "run_config") else {}),
+            usage=dict(getattr(b, "usage", None) or {}),
+        )
 
     def report(self, kind, *, task="", outcome="", brain=None, note="") -> bool:
         """Send a problem report (report_cmd) without waiting for it: the

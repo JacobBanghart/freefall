@@ -28,3 +28,32 @@ def test_session_timeout_reports_a_stopped_task_with_a_timeout_reason():
             await session.close()
 
     asyncio.run(run())
+
+
+def test_a_stopped_run_still_logs_its_end():
+    """A user's Stop or a dropped client cancels the run mid-turn; runs-stats still counts it."""
+
+    async def run():
+        session = Session(Config(max_seconds=60))
+        session.emit = AsyncMock()
+        events = []
+        session.telemetry = SimpleNamespace(event=lambda kind, **kw: events.append((kind, kw)), close=lambda: None)
+        task = session.tasks.add("offline test", activate=True)
+        session.current = task.id
+
+        async def wait_for_model(_):
+            await asyncio.Event().wait()
+
+        job = asyncio.create_task(session.plan(SimpleNamespace(run=wait_for_model), task))
+        await asyncio.sleep(0.05)
+        job.cancel()
+        try:
+            await job
+        except asyncio.CancelledError:
+            pass
+        done = [kw for kind, kw in events if kind == "run_done"]
+        assert len(done) == 1 and done[0]["status"] == "cancelled"
+        session.telemetry = None
+        await session.close()
+
+    asyncio.run(run())

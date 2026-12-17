@@ -1842,6 +1842,7 @@ class Brain:
     async def run(self, task: str) -> RunResult:
         """Run a task. Held keys and buttons are released however it ends,
         including a cancel (user stop, session closed) or an unexpected error."""
+        self.run_logged = False  # set once run_done is in the run record
         try:
             return await self._run(task)
         except BaseException:
@@ -2031,6 +2032,7 @@ class Brain:
         result.timings = self.timings
         for t in self.timings:
             self._log("timing", **t.to_dict())
+        self.run_logged = True
         self._log(
             "run_done",
             status=result.status,

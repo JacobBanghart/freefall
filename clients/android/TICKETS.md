@@ -326,6 +326,11 @@ each line that can move focus, as the desktop clients do. The gate then sees "fi
 settings" and allows Enter there, while a focused Send still asks. Core: `Session::send_state`
 needs an `ax_focus` argument; Android: read the focused node in `backends`.
 
+**Catch:** the brain trusts a focus report only once it arrives 1.2 s after the line that moved
+focus (`FOCUS_REPORT_LAG_S`, `client_focus`). A tap, `type` and `press enter` in one turn come
+faster than that, so they would still ask. The gate would have to wait briefly for a report
+whose `after_cmd` is at least the last focus move.
+
 **OK needed:** no.
 
 ## Notes from DeskDive (lymvista/DeskDive, read 2026-12-17)

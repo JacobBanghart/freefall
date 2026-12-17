@@ -124,6 +124,79 @@ steps, at most 8. The limits are now 100 steps and 600 s.
 
 **OK needed:** no.
 
+## 9. Plan the whole task once, then act fast
+
+**Seen:** the planner thinks one turn at a time. A median of 60 output tokens per turn
+(thinking included) leaves little room to think through a multi-step job. In the FUTO run it
+re-read the guide and lost the list of changes between steps.
+
+**Fix:** on a task's first turn, have the model think through the whole job (the steps, how to
+check each one, where it needs the user's `ask`) and keep that plan with `note`, so later turns
+can see it. Later turns stay short and fast, and act against the plan.
+
+**Done when:** a multi-step task (the FUTO guide) states its plan on turn 1, keeps it across
+turns, and finishes in one task with fewer steps than now.
+
+**OK needed:** no. It's a prompt and loop change, measured with ticket 11.
+
+## 10. Give thinking room, and set it on purpose
+
+**Seen:** Freefall sends no `thinking` setting, so Sonnet 5.5 uses adaptive thinking by default
+and the default effort. It thinks very little (60 output tokens median, 414 at most). Each turn
+has a cap of `max_tokens = 600`, and thinking counts against it: a turn that thinks hard could
+run out of tokens before it writes its commands.
+
+**Fix:** raise the planner's `max_tokens` (for example to 4,000) so thinking can't crowd out the
+commands. Set `anthropic_effort` explicitly. Try more thinking on turn 1 (ticket 9) and less
+on later turns. Retire the prompt's "speed matters" lines if they keep it from thinking.
+
+**Done when:** no turn ends with its commands cut off, and the effort level is chosen from
+ticket 11's numbers, not left to the default.
+
+**OK needed:** yes. More thinking means more output tokens per task.
+
+## 11. Measure changes to how the planner thinks
+
+**Fix:** extend `freefall runs-stats` with tokens per turn and per task (input, output, cache
+reads), time per task, and success, grouped by config (model, effort, `max_tokens`) taken from
+each run's record. Then compare tickets 9 and 10 against the current setup on the same kinds
+of tasks.
+
+**Done when:** `runs-stats` shows those numbers per config, so a change can be judged on
+success, steps, time and cost.
+
+**OK needed:** no.
+
+## 12. Try a brain on the phone
+
+**Why:** most of the friction in the phone runs came from the brain living on the devbox:
+- the Connect step, and sessions dropping when the brain restarts
+- needing Tailscale, Vault, the systemd service and a session token
+- a screenshot uploaded about once a second over cellular
+- nothing working when the devbox is down
+
+The models are cloud APIs anyway, so the phone could call them directly. DeskDive doesn't fit
+(it's desktop only), but the pieces exist:
+- the Rust app and client core
+- Freefall's Rust ports of the line parser and the safety gate ("Rust brain phase 1", with
+  parity tests against the Python versions)
+- a small Claude client
+
+**What it would cost:**
+- **Missing pieces:** the planner loop, memory, `ask`, app notes, problem reports (they still
+  need a way to reach T3), and the API keys on the phone (Android Keystore).
+- **Slower fixes:** a fix means installing an APK instead of restarting the brain.
+- **Less built in:** it gives up the Python brain's many edge-case handlers.
+
+**Try it as:** an "on-phone brain" mode behind a switch. It runs the planning loop in the app
+with the Rust parser and gate, calls Claude directly, and keeps the devbox brain as the
+fallback. Run the same tasks both ways and compare success, time, mobile data and how often the
+user had to step in.
+
+**Done when:** there are numbers for both modes on the same tasks, enough to decide.
+
+**OK needed:** yes, before building: it's a big change in direction.
+
 ## Notes from DeskDive (lymvista/DeskDive, read 2026-12-17)
 
 These are ideas to borrow, not tickets yet.

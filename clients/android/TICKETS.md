@@ -123,3 +123,21 @@ steps, at most 8. The limits are now 100 steps and 600 s.
 50 or more runs, and set the defaults from the 95th percentile with headroom.
 
 **OK needed:** no.
+
+## Notes from DeskDive (lymvista/DeskDive, read 2026-12-17)
+
+These are ideas to borrow, not tickets yet.
+
+- **Check "done" cheaply (ticket 2):** DeskDive first checks local evidence: did the pixels in
+  the target's region change (`os_then_vlx`)? It calls a vision model only when that's
+  inconclusive. On the phone, the accessibility tree is the cheap evidence: a node's `checked`
+  flips, a field's text appears, a new screen title shows up. Ask a model only when the tree
+  says nothing.
+- **Stale actions (ticket 1):** each `desktop_act` carries the observation "envelope" it was
+  planned from, and an action planned from an older one is refused. Freefall's `stale_target`
+  is the same idea per element. The fix for ticket 1 is still to wait for the app to settle
+  after `open`.
+- **Native tool calls:** DeskDive's models act only through complete function calls (Claude's
+  `tool_use` and Gemini's function calls). The price is that nothing runs while the reply is
+  still streaming, whereas Freefall's streamed lines start as soon as each line ends. Not worth
+  switching for; noted for the record.

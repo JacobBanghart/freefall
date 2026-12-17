@@ -1,0 +1,9 @@
+# Ticket #10: room to think. Same as sonnet.toml, with max_tokens 4000 (was 600)
+# so thinking can't be cut off, and effort set on purpose (Sonnet 5.5 defaults to high).
+provider = "anthropic:claude-sonnet-5-5"
+decider = "local"
+grounder = "gemini-computer-use:gemini-4-hydrogen"
+max_turns = 100
+max_seconds = 600
+max_tokens = 4000
+anthropic_effort = "medium"

@@ -118,8 +118,10 @@ def start_task(serial: str, task: dict, scratch: Path) -> None:
     # turns that service off: ensure_accessibility turns it back on. Emulators only.
     shell(serial, "input keyevent KEYCODE_HOME")
     shell(serial, f"am force-stop {PKG}")
-    # Settings reopens where it was left: start each task from its first page.
-    shell(serial, "am force-stop com.android.settings")
+    # Settings reopens where it was left, and its search screen (another
+    # package) can sit on top of its task: start each task from its first page.
+    for pkg in ("com.android.settings", "com.google.android.settings.intelligence", "com.android.chrome"):
+        shell(serial, f"am force-stop {pkg}")
     for cmd in task.get("setup", []):
         shell(serial, cmd)
     reach = task.get("reach", "com.android.settings")

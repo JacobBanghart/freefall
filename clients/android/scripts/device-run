@@ -2,6 +2,7 @@
 # Install the debug build on an emulator or a phone (adb) and start a session from a config:
 #
 #   scripts/device-run SERIAL CONFIG.json [RECORDING.wav]
+#   scripts/device-run SERIAL -        (install only: keeps the device's own config)
 #
 # CONFIG.json becomes the app's files/freefall.json (src/lib.rs, read_config):
 # the brain URL, the bound app's package, the mode, and a request or Live to
@@ -19,7 +20,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 serial="${1:?serial, e.g. emulator-5554}"
-config="${2:?config json}"
+config="${2:?config json, or - to keep the config on the device}"
 recording="${3:-}"
 pkg=dev.freefall.android
 service="$pkg/dev.ferrotwin.accessibility.TwinAccessibilityService"
@@ -38,6 +39,15 @@ esac
 "${adb[@]}" shell settings put secure accessibility_enabled 1
 # The floating accessibility button is Freefall's Stop.
 "${adb[@]}" shell settings put secure accessibility_button_targets "$service"
+# Installs have turned the service off on a phone (TICKETS.md #6): say so if it is.
+sleep 2
+"${adb[@]}" shell dumpsys accessibility | grep -q "Bound services:{Service\[label=Freefall" \
+  || echo "warning: Freefall's accessibility service is not bound yet; open Freefall to check" >&2
+if [[ $config == - ]]; then
+  "${adb[@]}" shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+  echo "installed; accessibility on"
+  exit 0
+fi
 "${adb[@]}" reverse tcp:8765 tcp:8765 >/dev/null
 
 "${adb[@]}" push "$config" /data/local/tmp/freefall.json >/dev/null

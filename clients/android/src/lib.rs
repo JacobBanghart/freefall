@@ -309,8 +309,10 @@ ferrotwin::screen! {
             });
         }
 
+        /// Connecting stays on Freefall: the app it works in comes forward
+        /// when a task starts (task.updated active), not before.
         fn connect(&mut self) {
-            self.open_session(true);
+            self.open_session(false);
         }
 
         /// `open_app`: the bound app comes forward at once; Live opens it
@@ -360,7 +362,7 @@ ferrotwin::screen! {
             }
             // Not connected yet: Send connects first, as Live does.
             if !self.running {
-                self.open_session(true);
+                self.open_session(false);
                 if !self.running {
                     return;
                 }

@@ -470,13 +470,14 @@ fn bring_forward(ui: &impl Fn(Update), shared: &Shared) {
     if ready {
         return;
     }
-    match work_app(shared) {
-        Some(package) => {
-            if let Err(e) = ferrotwin_apps::launch(&package) {
-                say(ui, format!("could not open {package}: {e:?}"));
-            }
+    // The last app used may be the home screen, which doesn't launch by
+    // package: Home it is then.
+    match work_app(shared).map(|p| (ferrotwin_apps::launch(&p), p)) {
+        Some((Ok(()), _)) => {}
+        Some((Err(e), package)) if !package.contains("launcher") => {
+            say(ui, format!("could not open {package}: {e:?}"));
         }
-        None => {
+        _ => {
             ferrotwin_accessibility::global_action(ferrotwin_accessibility::A11yGlobalAction::Home);
         }
     }

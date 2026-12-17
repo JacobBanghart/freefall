@@ -628,6 +628,29 @@ pub fn touches(events: &[PlannedEvent], scale: f64) -> Result<Vec<Touch>, String
     Ok(out)
 }
 
+/// How long typing or Enter waits for a field to take focus: a tap on a box
+/// (Chrome's address bar) focuses it a moment after the tap returns.
+const FOCUS_WAIT: Duration = Duration::from_millis(1500);
+
+/// The focused, editable, shown field in the app in front (as a tree and the
+/// node's place in it), waiting up to [`FOCUS_WAIT`] for one.
+fn focused_field(shared: &Shared) -> Option<(a11y::A11yTree, usize)> {
+    let until = std::time::Instant::now() + FOCUS_WAIT;
+    loop {
+        let package = shared.package().unwrap_or_default();
+        for w in target_windows(&package) {
+            let Ok(tree) = a11y::tree(w.id) else { continue };
+            if let Some(i) = tree.nodes.iter().position(|n| n.focused && n.editable && n.shown) {
+                return Some((tree, i));
+            }
+        }
+        if std::time::Instant::now() >= until {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 pub struct AndroidInput(Shared);
 
 impl AndroidInput {
@@ -672,40 +695,33 @@ impl AndroidInput {
     /// text field. Never anywhere else: with no field focused there is nothing
     /// to press it on.
     fn enter(&self) -> Result<(), String> {
-        let package = self.0.package().unwrap_or_default();
-        for w in target_windows(&package) {
-            let Ok(tree) = a11y::tree(w.id) else { continue };
-            if let Some(n) = tree.nodes.iter().find(|n| n.focused && n.editable && n.shown) {
-                return a11y::perform(tree.id, n.index, A11yAction::ImeEnter).map_err(|e| match e {
-                    a11y::A11yError::Refused => {
-                        "bad_command: the field takes no Enter (Android 11 or later); tap the app's search or send button".to_string()
-                    }
-                    e => format!("accessibility: {e}"),
-                });
+        let Some((tree, i)) = focused_field(&self.0) else {
+            return Err("bad_command: no focused text field in the app for Enter; tap one first".into());
+        };
+        a11y::perform(tree.id, tree.nodes[i].index, A11yAction::ImeEnter).map_err(|e| match e {
+            a11y::A11yError::Refused => {
+                "bad_command: the field takes no Enter (Android 11 or later); tap the app's search or send button".to_string()
             }
-        }
-        Err("bad_command: no focused text field in the app for Enter; tap one first".into())
+            e => format!("accessibility: {e}"),
+        })
     }
 
     /// Append text to the bound app's focused editable field (SetText).
     fn type_text(&self, text: &str) -> Result<(), String> {
-        let package = self.0.package().unwrap_or_default();
-        for w in target_windows(&package) {
-            let Ok(tree) = a11y::tree(w.id) else { continue };
-            if let Some(n) = tree.nodes.iter().find(|n| n.focused && n.editable && n.shown) {
-                if n.password {
-                    return Err("bad_command: the focused field is a password field".into());
-                }
-                let before = if n.showing_hint {
-                    String::new()
-                } else {
-                    n.text.clone().unwrap_or_default()
-                };
-                return a11y::perform(tree.id, n.index, A11yAction::SetText { text: before + text })
-                    .map_err(|e| format!("accessibility: {e}"));
-            }
+        let Some((tree, i)) = focused_field(&self.0) else {
+            return Err("bad_command: no focused text field in the app; tap one first".into());
+        };
+        let n = &tree.nodes[i];
+        if n.password {
+            return Err("bad_command: the focused field is a password field".into());
         }
-        Err("bad_command: no focused text field in the app; tap one first".into())
+        let before = if n.showing_hint {
+            String::new()
+        } else {
+            n.text.clone().unwrap_or_default()
+        };
+        a11y::perform(tree.id, n.index, A11yAction::SetText { text: before + text })
+            .map_err(|e| format!("accessibility: {e}"))
     }
 
     fn on_target(&self) -> Result<(), String> {

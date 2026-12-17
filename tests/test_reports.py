@@ -129,7 +129,7 @@ def test_a_missed_open_recovers_in_drive_mode_with_the_phones_closest_names():
     hint = recoverable('open_not_found: no app named "Google Keep"; closest: Keep Notes, Google', "drive")
     assert hint.startswith('no app named "Google Keep"; closest: Keep Notes, Google. no app or folder')
     assert recoverable("open_not_found", "drive").startswith("no app or folder has that name")
-    assert recoverable("off_target_element", "drive") is None  # other refusals still stop a Drive task
+    assert recoverable("no_target_app", "drive") is None  # other refusals still stop a Drive task
     assert recoverable("off_target_element", "background")
 
 

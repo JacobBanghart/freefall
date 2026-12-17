@@ -321,6 +321,8 @@ RECOVERY_HINTS = {
     "inside one of its windows first; system-wide shortcuts such as Spotlight do not work here.",
     "open_not_found": "no app or folder has that name on this device. Use the exact app name (a close match "
     "the client names, if it is the app you mean), or do the job in an app that is already open.",
+    "off_target_window": "the app you work in is not in front (a Back or Home may have left it), so nothing ran. "
+    'Write open "App name" to bring it back, then go on.',
     "off_target_app": "this session is limited to one app, so another app or a folder cannot be opened. Do the "
     "task inside the shared app, or tell the user with say what you need them to share.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
@@ -341,8 +343,17 @@ def _cmd_serial(cmd_id) -> int:
 
 
 # Refusals that ran nothing at all, so the planner may try again in Drive
-# mode too: an app name that was not found opened nothing.
-RECOVER_IN_ANY_MODE = {"open_not_found"}
+# mode too: an app name that was not found opened nothing; a line for an app
+# not in front, an app outside the one shared, or a disabled or foreign
+# element was refused before anything was posted. One wrong Back on a phone
+# used to end the whole task (clients/android suite).
+RECOVER_IN_ANY_MODE = {
+    "open_not_found",
+    "off_target_window",
+    "off_target_app",
+    "element_disabled",
+    "off_target_element",
+}
 
 
 def recoverable(error, mode):

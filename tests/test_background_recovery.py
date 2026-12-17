@@ -202,6 +202,11 @@ def test_recoverable_table_and_prompts():
         == (RECOVERY_HINTS["background_focus"])
     )
     assert recoverable("background_focus: x", "drive") is None  # never in Drive: fail closed
+    # Refused before anything was posted: safe to try another way in Drive too.
+    assert (
+        recoverable("off_target_window: the bound app is not in front", "drive") == RECOVERY_HINTS["off_target_window"]
+    )
+    assert recoverable("off_target_app: com.android.chrome", "drive") == RECOVERY_HINTS["off_target_app"]
     for mode in ("drive", "guide"):
         assert recoverable("no_target_app", mode) is None
     for error in ("stale_target", "open_failed", "", None, "deny"):

@@ -15,18 +15,18 @@ crate-type = ["lib", "cdylib", "staticlib"]
 # The shared client core (protocol, session, safety, privacy), as on Windows and Linux.
 freefall-client-core = { path = "../core" }
 # ferrotwin from its repository, at one commit. Every ferrotwin crate comes from the same one, and so
-# does the ferrotwin CLI (cargo install --locked --git https://github.com/JacobBanghart/ferrotwin --rev e9dc96cfc943604bf0dc910bf25c2408a563757a ferrotwin-cli).
-ferrotwin = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "e9dc96cfc943604bf0dc910bf25c2408a563757a" }
+# does the ferrotwin CLI (cargo install --locked --git https://github.com/JacobBanghart/ferrotwin --rev 88419046b45c8159cef2bdfb5b51d8c8e427aa75 ferrotwin-cli).
+ferrotwin = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "88419046b45c8159cef2bdfb5b51d8c8e427aa75" }
 # The accessibility service: the bound app's windows, screenshots, node tree, actions, gestures, Back.
-ferrotwin-accessibility = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "e9dc96cfc943604bf0dc910bf25c2408a563757a" }
+ferrotwin-accessibility = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "88419046b45c8159cef2bdfb5b51d8c8e427aa75" }
 # The microphone for Live mode, with the foreground service whose notification has a Stop.
-ferrotwin-microphone = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "e9dc96cfc943604bf0dc910bf25c2408a563757a" }
+ferrotwin-microphone = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "88419046b45c8159cef2bdfb5b51d8c8e427aa75" }
 # The bound app's name, and opening it.
-ferrotwin-apps = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "e9dc96cfc943604bf0dc910bf25c2408a563757a" }
+ferrotwin-apps = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "88419046b45c8159cef2bdfb5b51d8c8e427aa75" }
 # Text to speech: emulator tests say a request into Live with it (`spoken_request`).
-ferrotwin-speech = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "e9dc96cfc943604bf0dc910bf25c2408a563757a" }
+ferrotwin-speech = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "88419046b45c8159cef2bdfb5b51d8c8e427aa75" }
 # Only for its INTERNET permission (the WebSocket to the brain); no HTTP client feature is on.
-ferrotwin-http = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "e9dc96cfc943604bf0dc910bf25c2408a563757a" }
+ferrotwin-http = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "88419046b45c8159cef2bdfb5b51d8c8e427aa75" }
 # ferrotwin's UniFFI, exactly: one library, one set of bindings (`ferrotwin doctor` fails on two).
 uniffi = "=0.33.0"
 log = "0.4"

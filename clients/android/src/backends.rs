@@ -372,6 +372,8 @@ pub fn role(n: &A11yNode) -> &'static str {
         "RadioButton" => "radio",
         "SeekBar" | "Slider" | "RatingBar" => "slider",
         "Spinner" => "combobox",
+        // A Compose toggle row: a View by class, checkable with its state.
+        _ if n.checkable => "checkbox",
         _ if n.clickable || n.long_clickable => "button",
         "ImageView" | "ImageButton" if n.description.is_some() => "image",
         _ if n.text.as_deref().is_some_and(|t| !t.trim().is_empty()) => "text",
@@ -982,6 +984,22 @@ mod tests {
                 }),
             ],
         }
+    }
+
+    #[test]
+    fn a_compose_toggle_row_is_a_checkbox_with_its_state() {
+        let row = node(1, None, 0, |n| {
+            n.class_name = Some("android.view.View".into());
+            n.clickable = true;
+            n.checkable = true;
+            n.checked = true;
+        });
+        assert_eq!(role(&row), "checkbox");
+        let plain = node(2, None, 0, |n| {
+            n.class_name = Some("android.view.View".into());
+            n.clickable = true;
+        });
+        assert_eq!(role(&plain), "button");
     }
 
     #[test]

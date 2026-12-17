@@ -43,7 +43,8 @@ pub struct Settings {
     /// (Android refuses it from the background), then `Cmd::OpenApp`.
     pub open_app: bool,
     /// Emulator test suites only (freefall.json "auto_answer"): answer every
-    /// Approve/Deny at once, yes or no, instead of waiting for a tap.
+    /// Approve/Deny at once instead of waiting for a tap. Yes approves all;
+    /// no denies the model's questions and approves the gate's line checks.
     pub auto_answer: Option<bool>,
 }
 
@@ -353,7 +354,10 @@ fn run(
                     }
                 }
                 BrainEvent::ConfirmRequest(r) if !c.stopped() && s.auto_answer.is_some() => {
-                    let approved = s.auto_answer == Some(true);
+                    // "no" answers the model's own questions (an `ask` line, worded
+                    // as a question); the gate's checks of a line are approved, as a
+                    // user searching would approve "press enter".
+                    let approved = s.auto_answer == Some(true) || !r.summary.trim_end().ends_with('?');
                     say(ui, format!("confirm? {} (auto-answered {approved})", r.summary));
                     c.answer_confirm(approved)?;
                 }

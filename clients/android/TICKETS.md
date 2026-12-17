@@ -314,6 +314,20 @@ stayed on top of Settings' task, so later launches of Settings opened it.
 - On a page that stayed blank (Auto-rotate on the emulator), the model wrote `wait` for 25
   turns. The goal-first prompt (#13) says to try another way after two tries.
 
+## 17. `press enter` asks when the gate can't see what has focus
+
+**Seen (suite):** `click` on Settings' search bar, `type "dark theme"`, `press enter`: the gate
+asked to confirm `press enter`, because nothing told it the focus was a search box. The owner
+hit the same prompt during a real search. `type #N` then `press enter` doesn't ask (the gate
+knows the field), but the model often taps by coordinates.
+
+**Fix:** the Android client sends `ax_focus` in `client.state` (role, title, `after_cmd`) after
+each line that can move focus, as the desktop clients do. The gate then sees "field: Search
+settings" and allows Enter there, while a focused Send still asks. Core: `Session::send_state`
+needs an `ax_focus` argument; Android: read the focused node in `backends`.
+
+**OK needed:** no.
+
 ## Notes from DeskDive (lymvista/DeskDive, read 2026-12-17)
 
 These are ideas to borrow, not tickets yet.

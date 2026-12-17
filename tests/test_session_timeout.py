@@ -57,3 +57,27 @@ def test_a_stopped_run_still_logs_its_end():
         await session.close()
 
     asyncio.run(run())
+
+
+def test_a_run_that_ends_before_its_first_turn_logs_its_end():
+    from freefall.brain.loop import RunResult
+
+    async def run():
+        session = Session(Config(max_seconds=60))
+        session.emit = AsyncMock()
+        events = []
+        session.telemetry = SimpleNamespace(event=lambda kind, **kw: events.append((kind, kw)), close=lambda: None)
+        task = session.tasks.add("offline test", activate=True)
+        session.current = task.id
+
+        async def no_frames(_):
+            return RunResult("error", error="no frames: no app Freefall may use is in front on the phone")
+
+        b = SimpleNamespace(run=no_frames, run_logged=False, cfg=SimpleNamespace(guide=False), said=[])
+        await session.plan(b, task)
+        done = [kw for kind, kw in events if kind == "run_done"]
+        assert len(done) == 1 and done[0]["status"] == "error" and "no frames" in done[0]["summary"]
+        session.telemetry = None
+        await session.close()
+
+    asyncio.run(run())

@@ -1019,6 +1019,9 @@ class Session:
                             result = await b.run(routine.request)
                 finally:
                     self.planning = None
+            if not getattr(b, "run_logged", True):
+                # Ended before its first turn (no frames): it logged no end of its own.
+                self._log_cut_run(b, result.status, result.summary or result.error or result.status)
             if b.cfg.guide:
                 shown = "; ".join(b.confirmed)
                 self.guide_history.append((t.title[:300], shown[:600] or "(nothing)"))
@@ -1113,6 +1116,8 @@ class Session:
     async def task_crashed(self, t, exc: Exception, brain=None) -> None:
         """An unexpected exception ended the task: name it instead of a bare "Task failed"."""
         message = f"Task failed: {error_text(exc)}"[:300]
+        if brain is not None:
+            self._log_cut_run(brain, "error", message)
         self.stopped.add(t.id)
         self.tasks.note(message, t.id)
         log(f"task {t.id} failed: {message}")

@@ -1391,6 +1391,7 @@ class Brain:
             app_client=self.cfg.app_client,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
+            style=getattr(self.cfg, "android_prompt", ""),
         )
         messages = [Message("system", prompt), Message("user", context)]
         self.prompt_id = hashlib.sha256(prompt.encode()).hexdigest()[:8]
@@ -1867,9 +1868,11 @@ class Brain:
             else:
                 # Another CLI job may have taken and released the active slot.
                 self.tasks.activate(self.note_task_id)
-        first = await self.ring.wait_first(timeout=5.0)
+        # A phone may cold-start the bound app when the task begins: give it longer.
+        android = resolve_platform(self.cfg.platform) == "android"
+        first = await self.ring.wait_first(timeout=10.0 if android else 5.0)
         if first is None:
-            if resolve_platform(self.cfg.platform) == "android":
+            if android:
                 return RunResult("error", error="no frames: no app Freefall may use is in front on the phone")
             return RunResult("error", error="no frames captured (Screen Recording permission?)")
         utterance = self.transcript[-1] if self.transcript else task

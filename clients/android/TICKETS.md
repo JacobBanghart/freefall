@@ -1,8 +1,8 @@
 # Android client: tickets
 
 From real phone runs on 2026-12-17 (`~/.freefall/android/runs-claude`, the phone's
-`files/freefall.log`). None of these is started. They're listed in priority order, and each
-says whether it needs the owner's OK.
+`files/freefall.log`). They're listed in priority order, and each says whether it needs the
+owner's OK. Progress is in the work order below.
 
 **Stance (owner, 2026-12-17):** Freefall is too new for its defaults to be tuned: the prompt,
 `max_tokens`, effort, turn limits and the decider are early guesses. We tune them for ourselves,
@@ -16,16 +16,19 @@ ticket marked "OK needed" stops for the owner when the decision is theirs; the s
 are approved at a dollar or two per config.
 
 1. #11 Measure: runs-stats per config, with tokens, cost and time. **Done.**
-2. #14 Task suite on the emulator.
-3. #4 Prompt caching.
-4. #1 The first tap after `open`.
-5. #5 Reconnect after a brain restart.
-6. #6 Accessibility off after an install (look into it on the emulator).
+2. #14 Task suite on the emulator. **Done:** `scripts/suite` (results below).
+3. #4 Prompt caching. **Done:** the system prompt is cached; 47% of input tokens came from cache in the baseline.
+4. #1 The first tap after `open`. **Done:** after an open, the next frame waits for the screen to go quiet (0.3 s, at most 2 s).
+5. #5 Reconnect after a brain restart. **Done:** backoff 1, 2, 5, 10, 30 s; a request typed meanwhile reconnects at once.
+6. #6 Accessibility off after an install. **Looked into:** see the ticket; not reproduced on the emulator.
 7. #10 Room to think: max_tokens and effort.
 8. #9 Plan once, then act.
 9. #13 Goal-first Android prompt.
 10. #2 Check "done": tree evidence first, then a model only if needed.
-11. #3 Switch state, from an emulator tree dump.
+11. #3 Switch state, from an emulator tree dump. **Done:** ferrotwin reports `checkable`
+    (branch `accessibility/checkable`, pushed, no PR); a checkable node is a checkbox with its
+    state. Seen on the emulator: "Modify system settings" (Compose) has its toggle as
+    `android.view.View`, checkable.
 12. #7 How long `ask` waits: the owner picks.
 13. #12 Brain on the phone: the owner decides before it's built.
 14. #8 Revisit the limits once there are 50+ runs.
@@ -125,6 +128,13 @@ the app or ferrotwin.
 **Done when:** ten installs in a row leave accessibility on without the workaround.
 
 **OK needed:** no.
+
+**Found (emulator, 2026-12-17):** `adb install -r -g` left the service on and bound. `am
+force-stop` turns it off: Android removes the app from `enabled_accessibility_services`. So does
+Settings' "Force stop", so on the phone a force-stop is the likeliest cause, not the install
+itself. `scripts/device-run SERIAL -` now installs, re-enables the service and warns when it isn't
+bound; use it for phone installs. If it happens again on the phone, capture `adb logcat -b
+events` around the install.
 
 ## 7. `ask` approvals time out after 60 s
 
@@ -275,6 +285,34 @@ per turn, a dollar or two per config. Building the suite costs nothing.
 
 **Order:** 11 (measure), then 14 (suite), then 4 (caching, cheap and safe), then 10, 9 and 13,
 each tuned against the suite.
+
+## 15. One app should include its companion packages
+
+**Seen (suite):** Settings' search screen belongs to another package
+(`com.google.android.settings.intelligence`). In one-app reach bound to Settings, searching
+Settings leaves "the app" and every later line is refused. After one such run the search screen
+stayed on top of Settings' task, so later launches of Settings opened it.
+
+**Fix:** let an app be a small set of packages: Settings plus its search. Readability, capture,
+`in_front` and the off-target checks then take the set (`backends.rs`).
+
+**OK needed:** no.
+
+**Done:** `backends::COMPANIONS`.
+
+## 16. Things the suite found (fixed)
+
+- A "no" to `ask` over a session stopped the whole run: it was logged as a denied line.
+- One Back that left the app ended the task (`off_target_window`). Refusals that posted nothing
+  now go back to the model in Drive mode too, two in a row at most.
+- A raw `click` near the floating Stop button pressed it and stopped the session. A Stop press
+  within a second of the agent's own tap is now ignored.
+- Runs that were stopped, crashed or ended before their first turn wrote no `run_done`, so
+  `runs-stats` never counted them.
+- `Open Spotify` (not installed) only logged its error on the phone; it now shows in the
+  stopped card.
+- On a page that stayed blank (Auto-rotate on the emulator), the model wrote `wait` for 25
+  turns. The goal-first prompt (#13) says to try another way after two tries.
 
 ## Notes from DeskDive (lymvista/DeskDive, read 2026-12-17)
 

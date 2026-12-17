@@ -271,6 +271,9 @@ class Config:
     # xhigh, max). Thinking counts against max_tokens, so a planner turn on a
     # thinking model may need "low". "" = the model's default.
     anthropic_effort: str = ""
+    # The Android planner prompt: "" the original, "goal" the goal-first rewrite
+    # (clients/android/TICKETS.md #13), compared on the Android suite.
+    android_prompt: str = ""
 
     # Problem reports: a command run with a report on stdin when a task fails,
     # and when the user asks Live to report something, e.g.

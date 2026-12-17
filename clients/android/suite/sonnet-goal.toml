@@ -1,0 +1,8 @@
+# Ticket #13 (with #9's plan on the first turn): the goal-first Android prompt.
+# Same as sonnet.toml otherwise.
+provider = "anthropic:claude-sonnet-5-5"
+decider = "local"
+grounder = "gemini-computer-use:gemini-4-hydrogen"
+max_turns = 100
+max_seconds = 600
+android_prompt = "goal"

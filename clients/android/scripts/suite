@@ -118,14 +118,19 @@ def emulator_rss_gb(serial: str) -> float:
     return total
 
 
+def device_up(serial: str) -> bool:
+    return subprocess.run([ADB, "-s", serial, "get-state"], capture_output=True, text=True).stdout.strip() == "device"
+
+
 def restart_emulator(serial: str, avd: str) -> None:
     port = serial.removeprefix("emulator-")
     print(f"restarting {serial}: {emulator_rss_gb(serial):.1f} GB", flush=True)
     adb(serial, "emu", "kill", check=False)
-    for _ in range(30):
+    for _ in range(60):
         if emulator_rss_gb(serial) == 0:
             break
         time.sleep(1)
+    time.sleep(3)
     subprocess.Popen(
         [
             EMULATOR,
@@ -148,9 +153,12 @@ def restart_emulator(serial: str, avd: str) -> None:
         stdin=subprocess.DEVNULL,
         start_new_session=True,
     )
+    # The old instance can still answer for a moment: wait for adb to see the
+    # new one as a device, then for its boot.
     for _ in range(120):
         time.sleep(3)
-        if shell(serial, "getprop sys.boot_completed") == "1":
+        state = subprocess.run([ADB, "-s", serial, "get-state"], capture_output=True, text=True).stdout.strip()
+        if state == "device" and shell(serial, "getprop sys.boot_completed") == "1":
             break
     else:
         raise RuntimeError(f"{serial} did not boot again")
@@ -256,18 +264,23 @@ def main() -> int:
     try:
         for n in range(a.repeat):
             for task in tasks:
-                if emulator_rss_gb(a.serial) > a.max_rss:
-                    restart_emulator(a.serial, a.avd)
-                before = run_dones(runs).keys()
-                start = time.monotonic()
-                start_task(a.serial, task, scratch)
-                run = None
-                while time.monotonic() - start < a.timeout:
-                    time.sleep(2)
-                    new = [r for k, r in run_dones(runs).items() if k not in before]
-                    if new:
-                        run = new[0]
+                for attempt in range(2):
+                    if not device_up(a.serial) or emulator_rss_gb(a.serial) > a.max_rss:
+                        restart_emulator(a.serial, a.avd)
+                    before = run_dones(runs).keys()
+                    start = time.monotonic()
+                    start_task(a.serial, task, scratch)
+                    run = None
+                    while time.monotonic() - start < a.timeout:
+                        time.sleep(2)
+                        new = [r for k, r in run_dones(runs).items() if k not in before]
+                        if new:
+                            run = new[0]
+                            break
+                    if device_up(a.serial):
                         break
+                    # The emulator went away mid-task: not the model's doing, run it again.
+                    print(f"{task['id']}: the emulator dropped; running it again", flush=True)
                 if run is None:
                     # Stop a run that is still going before the next task resets the device.
                     shell(a.serial, "input keyevent KEYCODE_HOME")

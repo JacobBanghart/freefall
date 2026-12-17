@@ -92,6 +92,22 @@ fn read_config() -> Option<Value> {
         .ok()
 }
 
+/// The choices made on screen go back into freefall.json at connect (the
+/// rest of it, the token included, is kept), so an update or a restart
+/// doesn't put "Freefall may use" back to one app.
+fn save_choices(brain: &str, package: &str, reach: u32, mode: Mode) {
+    let mut cfg = read_config().filter(Value::is_object).unwrap_or_else(|| serde_json::json!({}));
+    cfg["brain"] = brain.into();
+    cfg["package"] = package.into();
+    cfg["reach"] = if reach == 1 { "phone" } else { "app" }.into();
+    cfg["mode"] = mode.as_str().into();
+    let dir = ferrotwin::platform::data_dir();
+    let tmp = dir.join(".freefall.json.tmp");
+    if std::fs::write(&tmp, cfg.to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, dir.join("freefall.json"));
+    }
+}
+
 /// Shows (or with "" clears) a confirmation the session waits on.
 pub(crate) fn show_confirm(summary: &str) {
     let summary = summary.to_string();
@@ -320,6 +336,7 @@ ferrotwin::screen! {
                 ferrotwin_accessibility::set_readable(vec![package.clone()]);
                 (Reach::App(package), label)
             };
+            save_choices(self.brain.trim(), self.app_package.trim(), self.reach, MODES[self.mode.min(2) as usize]);
             let settings = Settings {
                 brain: self.brain.trim().to_string(),
                 reach,

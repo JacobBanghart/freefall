@@ -358,6 +358,15 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                     observed
                 ),
             );
+            // One app only: say plainly why another app was refused.
+            if !r.ok && r.error.as_deref().is_some_and(|e| e.starts_with("off_target_app")) {
+                if let Reach::App(_) = &s.reach {
+                    ui(Update::Status(format!(
+                        "Freefall may only use {} now. To let it open other apps, set \"Freefall may use\" to Whole phone.",
+                        s.label
+                    )));
+                }
+            }
         }
         shown_results = c.results.len();
         for line in &c.said[shown_said..] {

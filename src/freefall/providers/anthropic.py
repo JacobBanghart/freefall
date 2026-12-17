@@ -29,7 +29,10 @@ def build_payload(
         convo[-1]["content"] = blocks + convo[-1]["content"]
     payload = {"model": model, "max_tokens": max_tokens, "messages": convo, "stream": True}
     if system:
-        payload["system"] = system
+        # The system prompt is the same for every step of every task: cache it
+        # (a cache read costs a tenth of fresh input). Shorter than the model's
+        # minimum cacheable prefix, it is simply not cached.
+        payload["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
     if effort:
         payload["output_config"] = {"effort": effort}
     return payload

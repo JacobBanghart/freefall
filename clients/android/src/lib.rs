@@ -250,6 +250,9 @@ ferrotwin::screen! {
         /// The agent's last question, until it's answered.
         has_question: bool,
         question: String,
+        /// Why the last task stopped without finishing, until the next request.
+        has_stopped: bool,
+        stopped: String,
         log: String,
         /// From freefall.json: a recording played into Live instead of the microphone.
         recording: String,
@@ -370,6 +373,7 @@ ferrotwin::screen! {
             if send(Cmd::Text(text)) {
                 self.request.clear();
                 self.has_question = false;
+                self.has_stopped = false;
             } else {
                 self.status = "Couldn't reach the session; tap Connect".into();
             }
@@ -500,6 +504,12 @@ ferrotwin::screen! {
                     Button("Disconnect", action: disconnect, style: plain, id: "disconnect")
                     Button("Stop", action: stop, style: destructive, id: "stop")
                 }
+                if has_stopped {
+                    Card(gap: xs, padding: md) {
+                        Text("Freefall stopped", style: caption, id: "stopped-label")
+                        Text(stopped, id: "stopped")
+                    }
+                }
                 if has_question {
                     Card(gap: xs, padding: md) {
                         Text("Freefall asks", style: caption, id: "question-label")
@@ -616,6 +626,10 @@ impl Home {
             Update::Asked(q) => {
                 self.question = q;
                 self.has_question = true;
+            }
+            Update::Stopped(why) => {
+                self.stopped = why;
+                self.has_stopped = true;
             }
             Update::Ended(reason) => {
                 self.status = reason;

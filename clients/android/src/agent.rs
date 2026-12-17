@@ -71,6 +71,9 @@ pub enum Update {
     Busy(bool),
     /// The agent asked the user something (text mode): shown above the reply box.
     Asked(String),
+    /// A task ended without finishing (out of steps or time, a failure):
+    /// shown in a card that says so, not only in the log.
+    Stopped(String),
     Ended(String),
 }
 
@@ -353,7 +356,17 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                         bring_forward(ui, &shared);
                     }
                 }
-                BrainEvent::Error(e) => say(ui, format!("brain error {}: {}", e.code, e.message)),
+                BrainEvent::Error(e) => {
+                    say(ui, format!("brain error {}: {}", e.code, e.message));
+                    // Not the user's own Stop: Freefall comes forward and says why.
+                    let ends_task = matches!(e.code.as_str(), "max_turns" | "timeout" | "stuck" | "stopped" | "error" | "unverified");
+                    if ends_task && !c.stopped() && !e.message.is_empty() {
+                        ui(Update::Stopped(e.message.clone()));
+                        if let Err(err) = ferrotwin_apps::launch(APP_ID) {
+                            say(ui, format!("could not come forward: {err:?}"));
+                        }
+                    }
+                }
                 BrainEvent::Label(l) => ui(Update::Status(l.label)),
                 _ => {}
             }

@@ -1,6 +1,8 @@
 """A planned task that ends without `done` says why, in the overlay, in
 History and in brain.log (#96)."""
 
+from freefall.server.session import TIMEOUT_MESSAGE
+
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -50,9 +52,15 @@ def test_model_error_reaches_the_user_history_and_log(monkeypatch, capsys):
 @pytest.mark.parametrize(
     "result, message",
     [
-        (RunResult("max_turns", turns=6), "Stopped after 6 turns without finishing"),
-        (RunResult("timeout"), "Task exceeded its time limit"),
-        (RunResult("max_turns", turns=1), "Stopped after 1 turn without finishing"),
+        (
+            RunResult("max_turns", turns=6),
+            'Out of steps: stopped after 6 steps, the step limit (max_turns), without finishing. Say "continue" to go on.',
+        ),
+        (RunResult("timeout"), TIMEOUT_MESSAGE),
+        (
+            RunResult("max_turns", turns=1),
+            'Out of steps: stopped after 1 step, the step limit (max_turns), without finishing. Say "continue" to go on.',
+        ),
         (
             RunResult("stuck", error="the same actions ran 3 turns in a row without finishing: click 746 519"),
             "Stopped: the same actions kept repeating without progress",
@@ -138,5 +146,5 @@ def test_stuck_never_repeats_typed_text(line, capsys):
 
 def test_timeout_is_logged(capsys):
     errors, notes, _ = finish(raises=TimeoutError())
-    assert errors == [{"code": "timeout", "message": "Task exceeded its time limit"}]
-    assert "timeout: Task exceeded its time limit" in capsys.readouterr().err
+    assert errors == [{"code": "timeout", "message": TIMEOUT_MESSAGE}]
+    assert f"timeout: {TIMEOUT_MESSAGE}" in capsys.readouterr().err

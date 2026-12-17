@@ -161,6 +161,9 @@ def log(line: str) -> None:
     print(line, file=sys.stderr, flush=True)
 
 
+TIMEOUT_MESSAGE = 'Out of time: the task used its time limit (max_seconds) without finishing. Say "continue" to go on.'
+
+
 def failure_message(result) -> str:
     """What the user sees when a planned task ends without `done`: the
     status in plain words, plus the error when there is one (keys scrubbed,
@@ -174,10 +177,13 @@ def failure_message(result) -> str:
         else:
             text = "Task failed" + (f": {reason}" if reason else "")
     elif result.status == "max_turns":
-        unit = "turn" if result.turns == 1 else "turns"
-        text = f"Stopped after {result.turns} {unit} without finishing"
+        unit = "step" if result.turns == 1 else "steps"
+        text = (
+            f"Out of steps: stopped after {result.turns} {unit}, the step limit (max_turns), "
+            'without finishing. Say "continue" to go on.'
+        )
     elif result.status == "timeout":
-        text = "Task exceeded its time limit"
+        text = TIMEOUT_MESSAGE
     elif result.status == "stuck":
         # The repeat guard's reason quotes the repeated lines, which can hold
         # text the model typed: never echoed to the overlay, History or log.
@@ -1043,7 +1049,7 @@ class Session:
                 self.report(f"task {result.status}", task=t.title, outcome=message, brain=b)
                 await self.emit("error", code=result.status, message=message)
         except TimeoutError:
-            message = "Task exceeded its time limit"
+            message = TIMEOUT_MESSAGE
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
             log(f"task {t.id} timeout: {message}")

@@ -34,3 +34,7 @@ text_secondary = { light = "gray.600", dark = "gray.400" }
 border = { light = "teal.100", dark = "teal.700" }
 # The app's own role: a Tag's fill, with `on` the color of the words on it.
 accent = { light = "teal.100", dark = "teal.700", on = "text" }
+
+[text]
+# The request box: a few lines that grow, so a long request stays readable.
+field = { size = 16, line = 22, font_padding = true }

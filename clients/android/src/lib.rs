@@ -331,10 +331,17 @@ ferrotwin::screen! {
             if text.is_empty() {
                 return;
             }
+            // Not connected yet: Send connects first, as Live does.
+            if !self.running {
+                self.open_session(true);
+                if !self.running {
+                    return;
+                }
+            }
             if send(Cmd::Text(text)) {
                 self.request.clear();
             } else {
-                self.status = "Connect first".into();
+                self.status = "Couldn't reach the session; tap Connect".into();
             }
         }
 
@@ -452,10 +459,8 @@ ferrotwin::screen! {
                     Button("Disconnect", action: disconnect, style: plain, id: "disconnect")
                     Button("Stop", action: stop, style: destructive, id: "stop")
                 }
-                Row(gap: sm) {
-                    TextField(request, placeholder: "Ask Freefall", on_submit: send_request, id: "request")
-                    Button("Send", action: send_request, id: "send")
-                }
+                TextField(request, placeholder: "Ask Freefall", style: field, lines: 4, height: 110, padding: md, border: border, radius: card, id: "request")
+                Button("Send", action: send_request, id: "send")
                 if live {
                     Button("Stop Live", action: toggle_live, style: plain, id: "live")
                 } else {

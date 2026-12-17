@@ -230,6 +230,9 @@ ferrotwin::screen! {
         glowing: bool,
         has_confirm: bool,
         confirm: String,
+        /// The agent's last question, until it's answered.
+        has_question: bool,
+        question: String,
         log: String,
         /// From freefall.json: a recording played into Live instead of the microphone.
         recording: String,
@@ -340,6 +343,7 @@ ferrotwin::screen! {
             }
             if send(Cmd::Text(text)) {
                 self.request.clear();
+                self.has_question = false;
             } else {
                 self.status = "Couldn't reach the session; tap Connect".into();
             }
@@ -459,6 +463,13 @@ ferrotwin::screen! {
                     Button("Disconnect", action: disconnect, style: plain, id: "disconnect")
                     Button("Stop", action: stop, style: destructive, id: "stop")
                 }
+                if has_question {
+                    Card(gap: xs, padding: md) {
+                        Text("Freefall asks", style: caption, id: "question-label")
+                        Text(question, id: "question")
+                        Text("Answer below and tap Send.", style: caption, id: "question-hint")
+                    }
+                }
                 TextField(request, placeholder: "Ask Freefall", style: field, lines: 4, height: 110, padding: md, border: border, radius: card, id: "request")
                 Button("Send", action: send_request, id: "send")
                 if live {
@@ -562,12 +573,17 @@ impl Home {
                 }
             }
             Update::Busy(on) => self.busy = on,
+            Update::Asked(q) => {
+                self.question = q;
+                self.has_question = true;
+            }
             Update::Ended(reason) => {
                 self.status = reason;
                 self.running = false;
                 self.live = false;
                 self.busy = false;
                 self.has_confirm = false;
+                self.has_question = false;
                 *SESSION.lock().unwrap() = None;
             }
         }

@@ -66,6 +66,8 @@ pub enum Update {
     Live(bool),
     /// A task is running (true) or none is (false).
     Busy(bool),
+    /// The agent asked the user something (text mode): shown above the reply box.
+    Asked(String),
     Ended(String),
 }
 
@@ -165,6 +167,8 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
     // Gemini sends what it hears as growing partials and may never mark one
     // final: the latest is logged once, when it is final or the agent answers.
     let mut heard = String::new();
+    // Live is on: its questions are spoken and answered by voice.
+    let mut live_on = false;
     // An open confirmation: until when it waits for the user (then it is denied).
     let mut asking: Option<Instant> = None;
     // Live's voice, opened with the first reply; samples played at the last
@@ -243,6 +247,7 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                 }
                 BrainEvent::LiveState(l) => {
                     ui(Update::Live(l.on));
+                    live_on = l.on;
                     let mut line = format!(
                         "live {} {}",
                         if l.on { "on" } else { "off" },
@@ -324,6 +329,14 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
         shown_results = c.results.len();
         for line in &c.said[shown_said..] {
             say(ui, format!("say: {line}"));
+            // A question waits for a typed answer: Freefall comes forward with it,
+            // as it does to confirm, so it isn't missed in the app at work.
+            if !live_on && is_question(line) {
+                ui(Update::Asked(line.clone()));
+                if let Err(e) = ferrotwin_apps::launch(APP_ID) {
+                    say(ui, format!("could not come forward to ask: {e:?}"));
+                }
+            }
         }
         shown_said = c.said.len();
         while let Some(bytes) = c.voice.pop_front() {
@@ -373,6 +386,11 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
             }
         }
     }
+}
+
+/// The agent's line asks the user something.
+pub(crate) fn is_question(line: &str) -> bool {
+    line.trim_end().ends_with('?')
 }
 
 fn say(ui: &impl Fn(Update), line: String) {
@@ -443,4 +461,15 @@ pub fn play_recording(cmds: Sender<Cmd>, pcm24: Vec<i16>, tail: Duration) {
         }
         log::info!("freefall: recorded request played");
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_question;
+
+    #[test]
+    fn a_line_ending_in_a_question_mark_asks() {
+        assert!(is_question("First one: turn off Block offensive words. Should I make this change? "));
+        assert!(!is_question("Done: the setting is off."));
+    }
 }

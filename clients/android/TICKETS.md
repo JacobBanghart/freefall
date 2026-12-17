@@ -4,6 +4,11 @@ From real phone runs on 2026-12-17 (`~/.freefall/android/runs-claude`, the phone
 `files/freefall.log`). None of these is started. They're listed in priority order, and each
 says whether it needs the owner's OK.
 
+**Stance (owner, 2026-12-17):** Freefall is too new for its defaults to be tuned: the prompt,
+`max_tokens`, effort, turn limits and the decider are early guesses. We tune them for ourselves,
+from our own measurements. Diverging from upstream is fine, but keep each change small and
+separate so it could still go upstream.
+
 ## 1. The first tap after `open` misses (stale target)
 
 **Seen:** in most runs, the first `press #N` after `open "App"` failed with `stale_target`, and
@@ -196,6 +201,59 @@ user had to step in.
 **Done when:** there are numbers for both modes on the same tasks, enough to decide.
 
 **OK needed:** yes, before building: it's a big change in direction.
+
+## 13. Rewrite the Android prompt around the goal
+
+**Seen:** the planner prompt (`_ANDROID_TEMPLATE` plus the shared rules) teaches the controls
+well and the job badly:
+- It opens with mechanics ("an agent that ... emits short command lines") and never states the
+  goal: finish the user's whole task, and check the result.
+- "Speed matters", "the single most useful command immediately" and "command lines ONLY, no
+  prose" push against planning. Turns average 60 output tokens.
+- There's no rule to check the screen before `done`, which is how "X is now off" went through.
+- It contradicts itself: "if you need the user, use say" next to "never stop with say ... use
+  ask".
+- App tips (Instacart's Add (+), FUTO's "Block slurs") sit in every task's prompt instead of in
+  app notes.
+- It doesn't say that memory and earlier tasks appear in the context, or how follow-ups work.
+
+**Fix:** rewrite the Android section goal-first:
+1. The job: finish the user's whole task end to end and confirm the outcome.
+2. Plan on the first turn (ticket 9).
+3. Show evidence before `done`: the screen shows the result, or it says it was already so.
+4. `ask` for approvals, `say` only for information.
+5. Keep the command list and the safety rules as they are.
+6. Move app tips into `freefall notes`.
+
+**Done when:** the new prompt beats the old one on ticket 14's suite, on success and on steps.
+
+**OK needed:** no. It changes our fork only, measured with ticket 14.
+
+## 14. A repeatable task suite for tuning
+
+**Why:** tuning needs the same tasks run against each config. One-off runs on the owner's
+phone can't be compared.
+
+**Fix:** a dozen fixed tasks on an Android emulator, starting from a known state each time:
+- a Settings toggle that's already set
+- a Settings toggle that needs changing
+- a Chrome search
+- open a link and read it
+- a multi-step "ask before each change" job
+- a question answered from the screen
+- an app that isn't installed
+
+Run each task with every config (prompt, effort, `max_tokens`, decider), several times. Use the
+homelab isolates (`android` image) to run them in parallel instead of on the devbox. Score each
+run on success, steps, time and tokens with `runs-stats` (ticket 11).
+
+**Done when:** one command runs the suite for a config and prints a comparison table.
+
+**OK needed:** yes for the runs. Each pass costs API money, roughly 12 tasks × a few runs × ~1¢
+per turn, a dollar or two per config. Building the suite costs nothing.
+
+**Order:** 11 (measure), then 14 (suite), then 4 (caching, cheap and safe), then 10, 9 and 13,
+each tuned against the suite.
 
 ## Notes from DeskDive (lymvista/DeskDive, read 2026-12-17)
 

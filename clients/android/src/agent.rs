@@ -89,16 +89,53 @@ pub fn spawn(settings: Settings, ui: impl Fn(Update) + Send + 'static) -> Handle
     let (cmds, cmd_rx) = mpsc::channel();
     let (confirms, confirm_rx) = mpsc::channel();
     thread::spawn(move || {
-        let reason = match run(&settings, &cmd_rx, confirm_rx, &ui) {
-            Ok(()) => "Session ended. Connect to start again.".to_string(),
-            Err(e) => format!("session ended: {e}"),
-        };
+        let reason = keep_connected(&settings, &cmd_rx, &confirm_rx, &ui);
         log::info!("freefall: {reason}");
         log_to_file(&reason);
         ui(Update::Live(false));
         ui(Update::Ended(reason));
     });
     Handle { cmds, confirms }
+}
+
+/// Waits between reconnects after the brain goes away: then every 30 s.
+const RECONNECT_WAITS: [u64; 5] = [1, 2, 5, 10, 30];
+
+/// Runs sessions until the user ends one. A session that was up and then lost
+/// its brain (a restart, a network drop) is reconnected with the same
+/// settings; memory goes again on connect. A first connect that fails ends,
+/// so a wrong address is said at once. Returns why it ended.
+fn keep_connected(s: &Settings, cmds: &Receiver<Cmd>, confirms: &Receiver<bool>, ui: &impl Fn(Update)) -> String {
+    let mut ever_connected = false;
+    let mut tries = 0usize;
+    let mut text: Option<String> = None;
+    loop {
+        let mut connected = false;
+        let result = run(s, cmds, confirms, ui, &mut connected, text.take());
+        ever_connected |= connected;
+        let e = match result {
+            Ok(()) => return "Session ended. Connect to start again.".to_string(),
+            Err(e) if !ever_connected => return format!("session ended: {e}"),
+            Err(e) => e,
+        };
+        if connected {
+            tries = 0;
+        }
+        let wait = RECONNECT_WAITS[tries.min(RECONNECT_WAITS.len() - 1)];
+        tries += 1;
+        say(ui, format!("session lost: {e}; reconnecting in {wait} s"));
+        ui(Update::Busy(false));
+        ui(Update::Live(false));
+        ui(Update::Status(format!("Reconnecting to {} in {wait} s…", s.brain)));
+        // A request typed meanwhile reconnects at once and goes when connected.
+        match cmds.recv_timeout(Duration::from_secs(wait)) {
+            Ok(Cmd::Text(t)) => text = Some(t),
+            Ok(Cmd::Stop | Cmd::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return "Session ended. Connect to start again.".to_string()
+            }
+            Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
 }
 
 /// The app a session works in: the bound one, or with the whole phone the
@@ -130,7 +167,14 @@ fn mode_name(m: Mode) -> &'static str {
     m.as_str()
 }
 
-fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl Fn(Update)) -> Result<(), String> {
+fn run(
+    s: &Settings,
+    cmds: &Receiver<Cmd>,
+    confirms: &Receiver<bool>,
+    ui: &impl Fn(Update),
+    connected: &mut bool,
+    text: Option<String>,
+) -> Result<(), String> {
     start_log_file();
     let (b, shared) = backends::backends(&s.reach);
     let mut cfg = ClientConfig::new(CLIENT_NAME);
@@ -148,6 +192,7 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
     let t = WsTransport::connect_with_token(&s.brain, s.token.as_deref(), Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, b);
     let created = c.start(Duration::from_secs(5))?;
+    *connected = true;
     // What the user was doing before this connection (or this app update).
     let mut mem = Memory::load(&Memory::file());
     c.set_memory(&mem.context())?;
@@ -170,6 +215,11 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
     // The bound app comes to the front; frames start once it is there.
     if s.open_app {
         bring_forward(ui, &shared);
+    }
+    // Typed while reconnecting.
+    if let Some(text) = text {
+        say(ui, format!("you: {text}"));
+        c.send_text(&text)?;
     }
     let mut last_frame = Instant::now() - Duration::from_secs(5);
     let mut shown_results = 0;

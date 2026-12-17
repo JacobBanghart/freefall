@@ -81,3 +81,8 @@ def test_a_run_that_ends_before_its_first_turn_logs_its_end():
         await session.close()
 
     asyncio.run(run())
+
+
+def test_the_goal_prompt_setting_reaches_the_planner():
+    session = Session(Config(android_prompt="goal"))
+    assert session.brain(planning=True).cfg.android_prompt == "goal"

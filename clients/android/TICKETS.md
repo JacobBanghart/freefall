@@ -58,6 +58,12 @@ keyword heuristic and can't judge a screenshot, so it always lands on 50%. In th
 model said "'Block offensive words' is now off" without changing anything (it was already off).
 Nothing caught the claim.
 
+**Seen (suite, 2026-12-17):** with both prompts, the model sometimes changed a setting and then
+reported it as already so: it turned dark theme on and wrote "Dark theme was already on"; it
+picked "2 minutes" and wrote "Screen timeout was already set to 2 minutes". The device ended up
+right, but the user was told the wrong thing. The context listed the press as `(ok)`; the model
+didn't connect it. A check that compares the summary with what ran would catch this.
+
 **Fix:** use a cheap vision model for the `step_done` check, for example a Gemini Flash
 decider, or Haiku 5.5 at $0.10/$0.50 per million tokens. It looks at the final screen before a
 task reports done. Keep `local` for the risk check, or move both.

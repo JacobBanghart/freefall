@@ -139,6 +139,8 @@ class BrainConfig:
     # refused here with feedback, and the rest of that turn is skipped: its
     # typing would land in the target app instead.
     background: bool = False
+    # The Android planner prompt: "" the original, "goal" the goal-first one (prompt.py).
+    android_prompt: str = ""
 
 
 # Shortcuts the system handles, not the app in front, per platform. Key names
@@ -1391,7 +1393,7 @@ class Brain:
             app_client=self.cfg.app_client,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
-            style=getattr(self.cfg, "android_prompt", ""),
+            style=self.cfg.android_prompt,
         )
         messages = [Message("system", prompt), Message("user", context)]
         self.prompt_id = hashlib.sha256(prompt.encode()).hexdigest()[:8]

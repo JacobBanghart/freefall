@@ -13,6 +13,13 @@ from typing import Any, Iterable
 from .telemetry import RunRecordError, iter_run
 
 LIMITS = {"max_turns": "out of steps (max_turns)", "timeout": "out of time (max_seconds)"}
+# Dollars per million tokens: input, output, cache read, cache write. Only
+# models listed here get a cost; others show tokens alone.
+PRICES = {
+    "anthropic:claude-sonnet-5-5": (2.0, 10.0, 0.10, 2.50),
+    "anthropic:claude-opus-5-5": (4.0, 20.0, 0.20, 5.00),
+    "anthropic:claude-haiku-5-5": (0.10, 0.50, 0.01, 0.125),
+}
 FINISHED = {"done", "asked"}
 
 
@@ -38,6 +45,58 @@ def percentile(values: list[float], p: float) -> float:
     """Nearest rank: the smallest value with at least p% of values at or below it."""
     ordered = sorted(values)
     return ordered[max(0, math.ceil(p / 100 * len(ordered)) - 1)]
+
+
+def config_of(run: dict[str, Any]) -> str:
+    """The settings a run used, as one label ("unrecorded" for older runs)."""
+    if not run.get("provider"):
+        return "unrecorded"
+    effort = run.get("effort") or "default"
+    return f"{run['provider']} effort={effort} max_tokens={run.get('max_tokens')} prompt={run.get('prompt_id') or '?'}"
+
+
+def cost(run: dict[str, Any]) -> float | None:
+    """The run's model cost in dollars, when its model's prices are known."""
+    price = PRICES.get(str(run.get("provider")))
+    usage = run.get("usage")
+    if price is None or not isinstance(usage, dict):
+        return None
+    keys = ("input", "output", "cache_read", "cache_write")
+    return sum((usage.get(k) or 0) * p for k, p in zip(keys, price)) / 1e6
+
+
+def by_config(runs: list[dict[str, Any]]) -> list[str]:
+    """One line per config: how its runs went, to compare settings."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for r in runs:
+        groups.setdefault(config_of(r), []).append(r)
+    lines = []
+    for label, rs in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+        n = len(rs)
+        finished = [r for r in rs if r.get("status") in FINISHED]
+        hits = sum(r.get("status") in LIMITS for r in rs)
+        parts = [f"{n} runs", f"finished {len(finished) / n:.0%}", f"hit a limit {hits}"]
+        steps = [r["turns"] for r in finished if isinstance(r.get("turns"), int)]
+        if steps:
+            parts.append(f"median {percentile(steps, 50):g} steps")
+        times = [r["elapsed_s"] for r in finished if isinstance(r.get("elapsed_s"), (int, float))]
+        if times:
+            parts.append(f"median {percentile(times, 50):g} s")
+        usage = [r["usage"] for r in rs if isinstance(r.get("usage"), dict)]
+        if usage:
+            parts.append(f"median {percentile([u.get('output') or 0 for u in usage], 50):g} output tokens")
+            reads = sum(u.get("cache_read") or 0 for u in usage)
+            total_in = reads + sum(u.get("input") or 0 for u in usage)
+            if total_in:
+                parts.append(f"{reads / total_in:.0%} of input from cache")
+            cut = sum(u.get("cut_off") or 0 for u in usage)
+            if cut:
+                parts.append(f"{cut} replies cut off at max_tokens")
+        costs = [c for c in map(cost, rs) if c is not None]
+        if costs:
+            parts.append(f"median ${percentile(costs, 50):.3f} a run")
+        lines.append(f"  {label}: " + ", ".join(parts))
+    return lines
 
 
 def summarize(runs: list[dict[str, Any]]) -> str:
@@ -68,4 +127,6 @@ def summarize(runs: list[dict[str, Any]]) -> str:
             )
     else:
         lines.append("No finished tasks yet, so no step counts to go on.")
+    lines.append("By config:")
+    lines += by_config(runs)
     return "\n".join(lines)

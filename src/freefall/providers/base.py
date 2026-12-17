@@ -77,6 +77,11 @@ class StreamTiming:
     done_at: float | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    # Prompt caching (Anthropic): tokens read from the cache and written to it.
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    # Why the reply ended: "max_tokens" means it was cut off at the token cap.
+    stop_reason: str | None = None
 
     def mark_headers(self) -> None:
         if self.headers_at is None:

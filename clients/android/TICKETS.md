@@ -15,7 +15,7 @@ Worked top to bottom, tested on the emulator (AVD `freefall-pixel7`), not the ow
 ticket marked "OK needed" stops for the owner when the decision is theirs; the suite's own runs
 are approved at a dollar or two per config.
 
-1. #11 Measure: runs-stats per config, with tokens, cost and time.
+1. #11 Measure: runs-stats per config, with tokens, cost and time. **Done.**
 2. #14 Task suite on the emulator.
 3. #4 Prompt caching.
 4. #1 The first tap after `open`.

@@ -1061,6 +1061,8 @@ class Session:
                     error=None,
                     max_turns=getattr(getattr(b, "cfg", None), "max_turns", None),
                     max_seconds=self.cfg.max_seconds,
+                    **(b.run_config() if hasattr(b, "run_config") else {}),
+                    usage=dict(getattr(b, "usage", None) or {}),
                 )
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)

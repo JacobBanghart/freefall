@@ -82,9 +82,12 @@ class AnthropicProvider:
             elif kind == "message_start":
                 usage = ev.get("message", {}).get("usage", {})
                 self.timing.input_tokens = usage.get("input_tokens")
+                self.timing.cache_read_tokens = usage.get("cache_read_input_tokens")
+                self.timing.cache_write_tokens = usage.get("cache_creation_input_tokens")
             elif kind == "message_delta":
                 self.timing.output_tokens = ev.get("usage", {}).get("output_tokens")
                 stop_reason = (ev.get("delta") or {}).get("stop_reason") or stop_reason
+                self.timing.stop_reason = stop_reason
             elif kind == "error":
                 raise ProviderError(f"Anthropic error: {ev.get('error', {}).get('type', 'unknown')}")
             elif kind == "message_stop":

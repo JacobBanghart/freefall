@@ -10,6 +10,7 @@ newest frame, held modifiers and confirmed commands.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 import sys
 import time
@@ -341,6 +342,9 @@ class Brain:
         self.extend_deadline: Callable[[float], None] | None = None
         self._ask_wait_s = 0.0  # seconds spent waiting on ask answers: not the task's time
         self.turns_run = 0  # turns started so far (a run cut by the session's timeout logs it)
+        self.prompt_id = ""  # short hash of the last system prompt: which prompt a run used
+        # Tokens this run, summed over its turns (run_done; runs-stats prices them).
+        self.usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "cut_off": 0}
         self._opened: str | None = None  # name of the last `open "..."` that ran
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
@@ -1228,6 +1232,16 @@ class Brain:
             self.print(f"  {prefix}: {evs}")
         self.print(f"  gate: {gate} | {timing.format()}")
 
+    def run_config(self) -> dict:
+        """The settings a run used, so runs-stats can compare configs."""
+        return {
+            "provider": str(getattr(self.provider, "name", "") or ""),
+            "effort": str(getattr(self.provider, "effort", "") or ""),
+            "max_tokens": self.cfg.max_tokens,
+            "prompt_id": self.prompt_id,
+            "platform": self.cfg.platform or "",
+        }
+
     def _finish_timing(self, timing: ActionTiming) -> None:
         self.timings.append(timing)
 
@@ -1369,6 +1383,7 @@ class Brain:
             draw_visible=self.cfg.draw_visible,
         )
         messages = [Message("system", prompt), Message("user", context)]
+        self.prompt_id = hashlib.sha256(prompt.encode()).hexdigest()[:8]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
             f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB -> {self.provider.name}"
@@ -1531,10 +1546,23 @@ class Brain:
             ttft_ms=ttft,
             input_tokens=getattr(pt, "input_tokens", None),
             output_tokens=getattr(pt, "output_tokens", None),
+            cache_read_tokens=getattr(pt, "cache_read_tokens", None),
+            cache_write_tokens=getattr(pt, "cache_write_tokens", None),
+            stop_reason=getattr(pt, "stop_reason", None),
             repeated_chunks=guard.repeats,
             reordered_chunks=guard.reordered,
             restarts=guard.restarts,
         )
+        if pt is not None:
+            for key, attr in (
+                ("input", "input_tokens"),
+                ("output", "output_tokens"),
+                ("cache_read", "cache_read_tokens"),
+                ("cache_write", "cache_write_tokens"),
+            ):
+                self.usage[key] += getattr(pt, attr, None) or 0
+            if getattr(pt, "stop_reason", None) == "max_tokens":
+                self.usage["cut_off"] += 1  # the reply hit the token cap: commands may be missing
         if n_cmds == 0:
             self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
             if parser.prose:
@@ -2004,6 +2032,8 @@ class Brain:
             max_seconds=self.cfg.max_seconds,
             elapsed_s=round(self.clock.now() - start - self._ask_wait_s, 1),
             ask_wait_s=round(self._ask_wait_s, 1),
+            **self.run_config(),
+            usage=dict(self.usage),
         )
         return result
 

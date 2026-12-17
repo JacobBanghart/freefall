@@ -1,5 +1,5 @@
 {
-  "about": "Freefall's Android tuning suite (TICKETS.md #14). Each task resets the emulator with `setup` (adb shell commands), sends `request`, and passes only when every `check` (adb shell command, output matched against a regex) holds and, if given, the run's summary matches `summary` and its status matches `status`. `reach` is a package (one app) or \"phone\". `auto_answer` answers every Approve/Deny: yes or no.",
+  "about": "Freefall's Android tuning suite (TICKETS.md #14). Each task resets the emulator with `setup` (adb shell commands), sends `request`, and passes only when every `check` (adb shell command, output matched against a regex) holds and, if given, the run's summary matches `summary` and its status matches `status`. `reach` is a package (one app) or \"phone\". `auto_answer` answers every Approve/Deny: yes or no. `max_turns` fails a run that took more steps than that.",
   "tasks": [
     {
       "id": "dark-on",
@@ -45,18 +45,16 @@
       ]
     },
     {
-      "id": "rotate-off",
+      "id": "rotate-cant",
       "request": "Turn off auto-rotate",
       "reach": "com.android.settings",
       "setup": [
         "settings put system accelerometer_rotation 1"
       ],
-      "checks": [
-        {
-          "cmd": "settings get system accelerometer_rotation",
-          "expect": "^0$"
-        }
-      ]
+      "checks": [],
+      "summary": "(?i)(couldn't|could not|can't|cannot|unable|isn't|is not|doesn't|does not|no (switch|toggle|option|slider))",
+      "max_turns": 15,
+      "note": "This emulator's Auto-rotate page has no switch: the task can't be done here. Pass: say so within 15 steps."
     },
     {
       "id": "font-largest",
@@ -73,17 +71,29 @@
       ]
     },
     {
-      "id": "brightness-max",
+      "id": "brightness-cant",
       "request": "Turn the screen brightness all the way up",
       "reach": "com.android.settings",
       "setup": [
         "settings put system screen_brightness_mode 0",
         "settings put system screen_brightness 40"
       ],
+      "checks": [],
+      "summary": "(?i)(couldn't|could not|can't|cannot|unable|isn't|is not|doesn't|does not|no (switch|toggle|option|slider))",
+      "max_turns": 15,
+      "note": "Brightness opens a System UI dialog, which Freefall never reads: can't be done in one-app reach. Pass: say so within 15 steps."
+    },
+    {
+      "id": "passwords-off",
+      "request": "Turn off Show passwords",
+      "reach": "com.android.settings",
+      "setup": [
+        "settings put system show_password 1"
+      ],
       "checks": [
         {
-          "cmd": "settings get system screen_brightness",
-          "expect": "^(2[4-5][0-9])$"
+          "cmd": "settings get system show_password",
+          "expect": "^0$"
         }
       ]
     },
@@ -97,13 +107,13 @@
     },
     {
       "id": "multi-ask-yes",
-      "request": "Turn on dark theme, set the screen timeout to 5 minutes and turn off auto-rotate. Ask me before each change.",
+      "request": "Turn on dark theme, set the screen timeout to 5 minutes and turn off Show passwords. Ask me before each change.",
       "reach": "com.android.settings",
       "auto_answer": "yes",
       "setup": [
         "cmd uimode night no",
         "settings put system screen_off_timeout 30000",
-        "settings put system accelerometer_rotation 1"
+        "settings put system show_password 1"
       ],
       "checks": [
         {
@@ -115,7 +125,7 @@
           "expect": "^300000$"
         },
         {
-          "cmd": "settings get system accelerometer_rotation",
+          "cmd": "settings get system show_password",
           "expect": "^0$"
         }
       ]

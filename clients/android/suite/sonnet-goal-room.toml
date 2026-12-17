@@ -1,0 +1,10 @@
+# The goal-first prompt (#13) with room to think (#10): it writes more (plans, evidence),
+# and at max_tokens 600 it was cut off 9 times in 22 runs.
+provider = "anthropic:claude-sonnet-5-5"
+decider = "local"
+grounder = "gemini-computer-use:gemini-4-hydrogen"
+max_turns = 100
+max_seconds = 600
+android_prompt = "goal"
+max_tokens = 4000
+anthropic_effort = "medium"

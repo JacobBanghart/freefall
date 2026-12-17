@@ -15,6 +15,7 @@ use freefall_client_core::transport::WsTransport;
 use freefall_client_core::{Client, ClientConfig};
 
 use crate::backends::{self, Reach, Shared};
+use crate::memory::Memory;
 use crate::voice::{self, Player};
 
 /// This app, as ferrotwin.toml names it.
@@ -55,6 +56,8 @@ pub enum Cmd {
     OpenApp,
     /// The user's Stop: Esc twice on a phone. The session then ends.
     Stop,
+    /// Forget the phone's memory, and the brain's follow-up context.
+    ClearMemory,
     Quit,
 }
 
@@ -139,6 +142,11 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
     let t = WsTransport::connect_with_token(&s.brain, s.token.as_deref(), Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, b);
     let created = c.start(Duration::from_secs(5))?;
+    // What the user was doing before this connection (or this app update).
+    let mut mem = Memory::load(&Memory::file());
+    c.set_memory(&mem.context())?;
+    // Where each active task's say lines start: its outcome is the last.
+    let mut said_from = std::collections::HashMap::new();
     say(
         ui,
         format!(
@@ -212,6 +220,17 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                 Ok(Cmd::Text(text)) => {
                     say(ui, format!("you: {text}"));
                     c.send_text(&text)?;
+                    if !mem.question.is_empty() {
+                        mem.question.clear(); // answered (it stays in the task's outcome)
+                        mem.save();
+                    }
+                }
+                Ok(Cmd::ClearMemory) => {
+                    mem.clear();
+                    mem.save();
+                    c.set_memory("")?; // the brain forgets its follow-ups too
+                    c.set_memory(&mem.context())?;
+                    say(ui, "memory cleared".into());
                 }
                 Ok(Cmd::LiveStart) => c.live_start(s.live_provider.as_deref(), s.speak)?,
                 Ok(Cmd::LiveStop) => {
@@ -297,7 +316,21 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                     // Busy while any task is active (a queued one doesn't end it).
                     let id = t.task_id.to_string();
                     if t.state == "active" {
+                        said_from.entry(id.clone()).or_insert(c.said.len());
                         running.insert(id);
+                    } else if t.state != "queued" {
+                        running.remove(&id);
+                        let from = said_from.remove(&id).unwrap_or(c.said.len()).min(c.said.len());
+                        let last = c.said[from..].last().cloned().unwrap_or_default();
+                        let outcome = match (t.state.as_str(), last.is_empty()) {
+                            ("done", false) => last,
+                            ("done", true) => "done".to_string(),
+                            (state, true) => format!("not finished ({state})"),
+                            (state, false) => format!("not finished ({state}); {last}"),
+                        };
+                        mem.record(&t.title, &outcome);
+                        mem.save();
+                        c.set_memory(&mem.context())?;
                     } else {
                         running.remove(&id);
                     }
@@ -331,6 +364,10 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
             say(ui, format!("say: {line}"));
             // A question waits for a typed answer: Freefall comes forward with it,
             // as it does to confirm, so it isn't missed in the app at work.
+            if is_question(line) {
+                mem.ask(line);
+                mem.save();
+            }
             if !live_on && is_question(line) {
                 ui(Update::Asked(line.clone()));
                 if let Err(e) = ferrotwin_apps::launch(APP_ID) {

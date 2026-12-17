@@ -199,6 +199,12 @@ impl<T: Transport> Client<T> {
         Err("no session.created from the brain".into())
     }
 
+    /// The user's memory (`memory.set`): context for the planner, and with
+    /// it the brain keeps its own follow-up context. "" turns both off.
+    pub fn set_memory(&mut self, text: &str) -> Result<(), String> {
+        self.send(ev::MEMORY_SET, &json!({ "text": text }))
+    }
+
     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
     }

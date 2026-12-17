@@ -25,6 +25,7 @@ use serde_json::Value;
 pub mod agent;
 pub mod audio;
 pub mod backends;
+pub mod memory;
 pub mod voice;
 
 use agent::{Cmd, Settings, Update};
@@ -257,6 +258,12 @@ ferrotwin::screen! {
                 if let Some(cfg) = read_config() {
                     self.apply_config(&cfg);
                 }
+                // A question left open before a restart or an update comes back.
+                let mem = memory::Memory::load(&memory::Memory::file());
+                if !mem.question.is_empty() {
+                    self.question = mem.question;
+                    self.has_question = true;
+                }
             }
             if self.brain.is_empty() {
                 self.brain = DEFAULT_BRAIN_URL.into();
@@ -406,6 +413,17 @@ ferrotwin::screen! {
             stop_session();
         }
 
+        /// Forget recent tasks and the open question, here and in the brain.
+        fn clear_memory(&mut self) {
+            if !send(Cmd::ClearMemory) {
+                let mut mem = memory::Memory::load(&memory::Memory::file());
+                mem.clear();
+                mem.save();
+            }
+            self.has_question = false;
+            self.status = "Memory cleared".into();
+        }
+
         fn disconnect(&mut self) {
             stop_mic();
             if let Some(s) = SESSION.lock().unwrap().take() {
@@ -471,7 +489,10 @@ ferrotwin::screen! {
                     }
                 }
                 TextField(request, placeholder: "Ask Freefall", style: field, lines: 4, height: 110, padding: md, border: border, radius: card, id: "request")
-                Button("Send", action: send_request, id: "send")
+                Row(gap: sm) {
+                    Button("Send", action: send_request, id: "send")
+                    Button("Clear memory", action: clear_memory, style: plain, id: "clear-memory")
+                }
                 if live {
                     Button("Stop Live", action: toggle_live, style: plain, id: "live")
                 } else {

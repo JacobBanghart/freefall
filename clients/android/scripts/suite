@@ -99,6 +99,65 @@ def ensure_accessibility(serial: str) -> None:
     shell(serial, f"settings put secure accessibility_button_targets {SERVICE}")
 
 
+EMULATOR = os.path.expanduser("~/Android/Sdk/emulator/emulator")
+
+
+def emulator_rss_gb(serial: str) -> float:
+    """The emulator's resident memory on this machine: it grows with every
+    screenshot, and a watchdog on the devbox stops emulators past 12 GB."""
+    port = serial.removeprefix("emulator-")
+    out = subprocess.run(["pgrep", "-f", f"qemu-system.*-port {port}"], capture_output=True, text=True).stdout
+    total = 0.0
+    for pid in out.split():
+        try:
+            for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+                if line.startswith("VmRSS:"):
+                    total += int(line.split()[1]) / 1048576
+        except OSError:
+            pass
+    return total
+
+
+def restart_emulator(serial: str, avd: str) -> None:
+    port = serial.removeprefix("emulator-")
+    print(f"restarting {serial}: {emulator_rss_gb(serial):.1f} GB", flush=True)
+    adb(serial, "emu", "kill", check=False)
+    for _ in range(30):
+        if emulator_rss_gb(serial) == 0:
+            break
+        time.sleep(1)
+    subprocess.Popen(
+        [
+            EMULATOR,
+            "-avd",
+            avd,
+            "-port",
+            port,
+            "-no-window",
+            "-no-audio",
+            "-no-boot-anim",
+            "-gpu",
+            "guest",
+            "-memory",
+            "3072",
+            "-no-snapshot-save",
+            "-no-metrics",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    for _ in range(120):
+        time.sleep(3)
+        if shell(serial, "getprop sys.boot_completed") == "1":
+            break
+    else:
+        raise RuntimeError(f"{serial} did not boot again")
+    time.sleep(5)
+    adb(serial, "reverse", "tcp:8765", f"tcp:{PORT}")
+
+
 def run_dones(runs: Path) -> dict[tuple[str, int], dict]:
     """Every run_done record, keyed by (file, line) so new ones can be told apart."""
     done = {}
@@ -174,6 +233,8 @@ def main() -> int:
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--timeout", type=float, default=360, help="seconds to wait for one run")
     ap.add_argument("--no-install", action="store_true")
+    ap.add_argument("--avd", default="freefall-pixel7", help="restarted when it grows past --max-rss")
+    ap.add_argument("--max-rss", type=float, default=9.0, help="GB")
     a = ap.parse_args()
 
     if not a.serial.startswith("emulator-"):
@@ -195,6 +256,8 @@ def main() -> int:
     try:
         for n in range(a.repeat):
             for task in tasks:
+                if emulator_rss_gb(a.serial) > a.max_rss:
+                    restart_emulator(a.serial, a.avd)
                 before = run_dones(runs).keys()
                 start = time.monotonic()
                 start_task(a.serial, task, scratch)

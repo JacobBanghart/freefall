@@ -570,7 +570,11 @@ impl Accessibility for AndroidAx {
             AxAction::Focus => (found.index, A11yAction::Focus, "ax-focus"),
             AxAction::Insert(text) => (found.index, A11yAction::SetText { text: text.clone() }, "ax-value"),
         };
-        a11y::perform(found.tree, node, a).map_err(|e| match e {
+        let done = match a {
+            A11yAction::SetText { text } => set_text(found.tree, node, text),
+            a => a11y::perform(found.tree, node, a),
+        };
+        done.map_err(|e| match e {
             a11y::A11yError::Gone => "stale_target".to_string(),
             e => format!("accessibility: {e}"),
         })?;
@@ -770,8 +774,7 @@ impl AndroidInput {
         } else {
             n.text.clone().unwrap_or_default()
         };
-        a11y::perform(tree.id, n.index, A11yAction::SetText { text: before + text })
-            .map_err(|e| format!("accessibility: {e}"))
+        set_text(tree.id, n.index, before + text).map_err(|e| format!("accessibility: {e}"))
     }
 
     fn on_target(&self) -> Result<(), String> {
@@ -784,6 +787,21 @@ impl AndroidInput {
             Ok(())
         } else {
             Err("off_target_window: the bound app is not in front".into())
+        }
+    }
+}
+
+/// SetText on a box that has just taken focus (a search screen still
+/// opening) can be refused for a moment: try again briefly before failing.
+fn set_text(tree: u64, index: u32, text: String) -> Result<(), a11y::A11yError> {
+    let mut tries = 0;
+    loop {
+        match a11y::perform(tree, index, A11yAction::SetText { text: text.clone() }) {
+            Err(a11y::A11yError::Refused) if tries < 4 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            r => return r,
         }
     }
 }
@@ -806,8 +824,7 @@ fn type_through(shared: &Shared, found: &Located, text: &str) -> Result<&'static
                 if n.password {
                     return Err("bad_command: the focused field is a password field".into());
                 }
-                a11y::perform(tree.id, n.index, A11yAction::SetText { text: text.to_string() })
-                    .map_err(|e| format!("accessibility: {e}"))?;
+                set_text(tree.id, n.index, text.to_string()).map_err(|e| format!("accessibility: {e}"))?;
                 return Ok("ax-value");
             }
         }

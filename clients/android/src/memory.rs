@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 pub const MAX_TASKS: usize = 12;
-pub const MAX_ENTRY_CHARS: usize = 200;
-/// Under the brain's 2000.
-pub const MAX_CONTEXT_CHARS: usize = 1500;
+pub const MAX_ENTRY_CHARS: usize = 400;
+/// Under the brain's 2000 (MAX_MEMORY_CHARS).
+pub const MAX_CONTEXT_CHARS: usize = 1900;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Memory {

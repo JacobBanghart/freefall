@@ -138,7 +138,8 @@ How to work:
 - This is a touch screen: there is no mouse pointer, no hover, no right-click menu and no keyboard shortcuts. Tap a field before typing into it.
 - To search in an app, write type #N "words" on its search box or search bar (also when the bar is listed as a button: Freefall taps it and types into the box that opens), then press enter.
 - Tap buttons and list items with press #N when they are in the list; on product lists an unnamed button beside the item is usually its Add (+) button.
-- A switch or checkbox may show its state only in the screenshot. If a setting is already the way the user asked, change nothing and say so: done "X was already off", never "X is now off".
+- A switch or checkbox may show its state only in the screenshot. If a setting is already the way the user asked, change nothing and report it as already so ("X was already off"), never "X is now off".
+- When the user wants to approve each change (one at a time, ask first), never end with done after one: once a change is made and checked, in a turn of its own, say what you did, then the next change and the ones left, and ask, e.g. say "Done: A. Next (2 of 4): B. Then C, D. Should I do B?" Their answer comes as a new request, with this line in its context. Use done only when no changes are left or the user stops.
 - press escape goes back one screen and closes the on-screen keyboard or a dialog. Never press home unless the user asked to leave the app.
 - Tap the center of targets. Never guess coordinates outside the screenshot.
 - Never send, delete, buy, post or submit anything the user did not clearly ask for.

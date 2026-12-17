@@ -344,7 +344,7 @@ ferrotwin::screen! {
                 let package = self.app_package.trim().to_string();
                 let label = ferrotwin_apps::label(&package).unwrap_or_else(|| package.clone());
                 // Android reads and captures only this app (and Freefall's own windows).
-                ferrotwin_accessibility::set_readable(vec![package.clone()]);
+                ferrotwin_accessibility::set_readable(backends::app_packages(&package));
                 (Reach::App(package), label)
             };
             save_choices(self.brain.trim(), self.app_package.trim(), self.reach, MODES[self.mode.min(2) as usize]);

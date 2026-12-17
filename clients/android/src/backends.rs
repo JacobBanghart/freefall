@@ -24,6 +24,30 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ferrotwin_accessibility as a11y;
 
+/// Packages that are part of another app's screens: Settings' search page is
+/// its own package. One app's reach takes them with it, or searching Settings
+/// would leave "the app".
+const COMPANIONS: &[(&str, &[&str])] = &[(
+    "com.android.settings",
+    &["com.google.android.settings.intelligence", "com.android.settings.intelligence"],
+)];
+
+/// The packages one app's reach covers: the app and its companions.
+pub fn app_packages(package: &str) -> Vec<String> {
+    let mut all = vec![package.to_string()];
+    for (app, extra) in COMPANIONS {
+        if *app == package {
+            all.extend(extra.iter().map(|p| p.to_string()));
+        }
+    }
+    all
+}
+
+/// `pkg` is the bound `package` or one of its companions.
+fn of_app(package: &str, pkg: &str) -> bool {
+    pkg == package || COMPANIONS.iter().any(|(app, extra)| *app == package && extra.contains(&pkg))
+}
+
 /// When the agent's last tap or swipe ended (ms since the epoch). The floating
 /// accessibility button, Freefall's Stop, sits on top of every app: a tap the
 /// model aims near it presses it, and that must not stop the task.
@@ -252,7 +276,11 @@ fn screen() -> A11yBounds {
 fn target_windows(package: &str) -> Vec<a11y::A11yWindow> {
     a11y::windows()
         .into_iter()
-        .filter(|w| w.kind == A11yWindowKind::Application && w.package_name.as_deref() == Some(package) && w.readable)
+        .filter(|w| {
+            w.kind == A11yWindowKind::Application
+                && w.package_name.as_deref().is_some_and(|p| of_app(package, p))
+                && w.readable
+        })
         .collect()
 }
 
@@ -331,7 +359,7 @@ impl Capture for AndroidCapture {
         if shot.width > 0 {
             self.0.scale.set(plan.region[2] / shot.width as f64);
         }
-        let owner = (shot.package_name == package).then_some(self.0.binding);
+        let owner = of_app(&package, &shot.package_name).then_some(self.0.binding);
         if owner.is_some() {
             *self.0.last.borrow_mut() = Some(package);
         }
@@ -503,7 +531,7 @@ impl Accessibility for AndroidAx {
                 Err(a11y::A11yError::Gone) => continue,
                 Err(e) => return Err(format!("accessibility: {e}")),
             };
-            if tree.package_name != package {
+            if !of_app(&package, &tree.package_name) {
                 continue;
             }
             let (r, flat) = convert(&tree, target, region, frame);
@@ -795,7 +823,7 @@ pub fn in_front(package: &str) -> bool {
     a11y::windows()
         .into_iter()
         .find(|w| w.kind == A11yWindowKind::Application && w.focused)
-        .is_some_and(|w| w.package_name.as_deref() == Some(package))
+        .is_some_and(|w| w.package_name.as_deref().is_some_and(|p| of_app(package, p)))
 }
 
 impl Input for AndroidInput {
@@ -984,6 +1012,15 @@ mod tests {
                 }),
             ],
         }
+    }
+
+    #[test]
+    fn settings_search_is_part_of_settings() {
+        assert!(of_app("com.android.settings", "com.google.android.settings.intelligence"));
+        assert!(of_app("com.example", "com.example"));
+        assert!(!of_app("com.example", "com.google.android.settings.intelligence"));
+        assert_eq!(app_packages("com.example"), vec!["com.example".to_string()]);
+        assert_eq!(app_packages("com.android.settings").len(), 3);
     }
 
     #[test]

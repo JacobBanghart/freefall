@@ -9,6 +9,27 @@ says whether it needs the owner's OK.
 from our own measurements. Diverging from upstream is fine, but keep each change small and
 separate so it could still go upstream.
 
+## Work order
+
+Worked top to bottom, tested on the emulator (AVD `freefall-pixel7`), not the owner's phone. A
+ticket marked "OK needed" stops for the owner when the decision is theirs; the suite's own runs
+are approved at a dollar or two per config.
+
+1. #11 Measure: runs-stats per config, with tokens, cost and time.
+2. #14 Task suite on the emulator.
+3. #4 Prompt caching.
+4. #1 The first tap after `open`.
+5. #5 Reconnect after a brain restart.
+6. #6 Accessibility off after an install (look into it on the emulator).
+7. #10 Room to think: max_tokens and effort.
+8. #9 Plan once, then act.
+9. #13 Goal-first Android prompt.
+10. #2 Check "done": tree evidence first, then a model only if needed.
+11. #3 Switch state, from an emulator tree dump.
+12. #7 How long `ask` waits: the owner picks.
+13. #12 Brain on the phone: the owner decides before it's built.
+14. #8 Revisit the limits once there are 50+ runs.
+
 ## 1. The first tap after `open` misses (stale target)
 
 **Seen:** in most runs, the first `press #N` after `open "App"` failed with `stale_target`, and

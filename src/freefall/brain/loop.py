@@ -56,6 +56,11 @@ DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 # How long a run or batch that ends on an error, a cancel or a closed
 # connection waits for the move back and release that let go of the mouse.
 LET_GO_TIMEOUT_S = 3.0
+# After an app opens, its window keeps building for a moment: the next frame and
+# element table wait until the screen stops changing, so a press planned from them
+# does not hit a stale element (clients/android/TICKETS.md #1).
+OPEN_QUIET_S = 0.3
+OPEN_SETTLE_MAX_S = 2.0
 # The CLI input monitor's interrupt for a key the user pressed. While a
 # terminal confirmation is open it is the user's answer, not a takeover.
 # The Return (or keypad Enter) that closed the prompt can reach the monitor's
@@ -346,6 +351,7 @@ class Brain:
         # Tokens this run, summed over its turns (run_done; runs-stats prices them).
         self.usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "cut_off": 0}
         self._opened: str | None = None  # name of the last `open "..."` that ran
+        self._open_settle = False  # an open ran this turn: wait for its window to settle
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
@@ -1127,6 +1133,7 @@ class Brain:
         if cmd.verb == "note" and res.error is None:
             self.tasks.note_for(note_task_id, cmd.args["text"])
         if cmd.verb == "open" and res.error is None:
+            self._open_settle = True
             # A URL names a resource, not the browser or mail app that handles it.
             if SCHEME.match(cmd.args["text"].strip()):
                 self._opened = None
@@ -2004,6 +2011,11 @@ class Brain:
                 break
             # Let the screen react before the next observation.
             await self._settle()
+            if self._open_settle:
+                self._open_settle = False
+                quiet = getattr(self.ring, "wait_quiet", None)
+                if quiet is not None and not self.cfg.dry_run:
+                    await quiet(OPEN_QUIET_S, OPEN_SETTLE_MAX_S)
             if self._after_repeat(changes0, result):
                 break
         result.turns = turn

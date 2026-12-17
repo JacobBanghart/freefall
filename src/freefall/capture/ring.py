@@ -104,6 +104,19 @@ class FrameRing:
                 with self._lock:
                     self._waiters.discard((loop, ready))
 
+    async def wait_quiet(self, quiet: float, timeout: float) -> bool:
+        """Wait until no changed frame arrives for `quiet` seconds, at most
+        `timeout`. True when the screen went quiet in time. Counted, not timed
+        (see `changes`)."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while (left := deadline - loop.time()) > 0:
+            seen = self.changes
+            await asyncio.sleep(min(quiet, left))
+            if self.changes == seen and left >= quiet:
+                return True
+        return False
+
     async def wait_first(self, timeout: float = 5.0) -> Frame | None:
         return await self.wait_for(lambda f: True, timeout)
 

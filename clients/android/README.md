@@ -123,6 +123,13 @@ the lines you had to approve and the run record's path. For a T3 Code thread who
 Freefall, use `report_cmd = ["t3", "thread", "send", "THREAD_ID", "-"]`. Reports include what you
 asked for and what was typed, so send them only to something of your own.
 
+A task runs until it's finished: when it needs your yes for a step, the model writes
+`ask "..."`, the Approve/Deny card comes up, and the run goes on with your answer. It stops
+early only at the step limit (`max_turns`) or the time limit (`max_seconds`, not counting waits
+for you), and then the phone shows a "Freefall stopped" card that says which. Every run's record
+keeps the limits in force; `freefall runs-stats RUNS_DIR` says how often runs hit them and how
+many steps finished tasks took, to choose the limits.
+
 Per-app notes (`freefall notes add Instacart "..."`) work on the phone too: it tells the brain
 which app is in front, and the planner gets that app's notes. With notes on, Live also saves one
 when you say "remember that in Instacart ..." (or with no app named, for the app in front). It saves

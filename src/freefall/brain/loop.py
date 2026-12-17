@@ -339,6 +339,8 @@ class Brain:
         # Set by the session: give the task's time limit back the seconds the
         # user took to answer an `ask` (None: no limit to extend).
         self.extend_deadline: Callable[[float], None] | None = None
+        self._ask_wait_s = 0.0  # seconds spent waiting on ask answers: not the task's time
+        self.turns_run = 0  # turns started so far (a run cut by the session's timeout logs it)
         self._opened: str | None = None  # name of the last `open "..."` that ran
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
@@ -912,6 +914,7 @@ class Brain:
                 self._answering = False
                 self._answered_t = time.monotonic()
         waited = time.monotonic() - started
+        self._ask_wait_s += waited
         if self.extend_deadline is not None and waited > 0:
             self.extend_deadline(waited)
         answer = "yes" if yes else "no (or no answer)"
@@ -1839,7 +1842,7 @@ class Brain:
                 result.status = "stopped"
                 result.summary = self.killswitch.reason or "stopped"
                 break
-            if self.clock.now() - start > self.cfg.max_seconds:
+            if self.clock.now() - start - self._ask_wait_s > self.cfg.max_seconds:
                 result.status = "timeout"
                 break
             if self.interrupted.is_set():
@@ -1853,6 +1856,7 @@ class Brain:
                 self.interrupted.clear()
                 self.feedback.append("The user interrupted; re-check the screen before acting.")
             turn += 1
+            self.turns_run = turn
             early = None
             if (
                 self._turn_mutated
@@ -1994,6 +1998,12 @@ class Brain:
             turns=turn,
             commands=result.commands,
             error=result.error,
+            # The limits in force, so `freefall runs-stats` can say how often
+            # runs hit them and what limit would have been enough.
+            max_turns=self.cfg.max_turns,
+            max_seconds=self.cfg.max_seconds,
+            elapsed_s=round(self.clock.now() - start - self._ask_wait_s, 1),
+            ask_wait_s=round(self._ask_wait_s, 1),
         )
         return result
 

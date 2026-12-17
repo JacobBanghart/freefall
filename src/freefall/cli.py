@@ -1079,6 +1079,13 @@ def cmd_run(args) -> int:
 
 
 # ---------------------------------------------------------------------- replay
+def cmd_runs_stats(args) -> int:
+    from .run_stats import collect, summarize
+
+    print(summarize(collect(args.runs)))
+    return 0
+
+
 def cmd_replay(args) -> int:
     from .brain import timing_table
     from .clock import ActionTiming
@@ -1293,6 +1300,10 @@ def build_parser() -> argparse.ArgumentParser:
     rp = sub.add_parser("replay", help="print a recorded run (JSONL) with its timing table")
     rp.add_argument("run", nargs="?", default="runs", help="run file or runs/ directory (latest)")
     rp.set_defaults(func=cmd_replay)
+
+    rs = sub.add_parser("runs-stats", help="how often tasks hit the step or time limit, and how many steps they take")
+    rs.add_argument("runs", nargs="*", default=["runs"], help="run files or runs/ directories (searched recursively)")
+    rs.set_defaults(func=cmd_runs_stats)
 
     b = sub.add_parser("bench", help="measure capture and provider latency, or Live mode vs the planner (bench live)")
     common(b)

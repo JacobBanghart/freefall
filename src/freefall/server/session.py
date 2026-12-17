@@ -1050,6 +1050,18 @@ class Session:
                 await self.emit("error", code=result.status, message=message)
         except TimeoutError:
             message = TIMEOUT_MESSAGE
+            # The run was cut mid-turn, before it could log its own end.
+            if self.telemetry:
+                self.telemetry.event(
+                    "run_done",
+                    status="timeout",
+                    summary=message,
+                    turns=getattr(b, "turns_run", 0),
+                    commands=0,
+                    error=None,
+                    max_turns=getattr(getattr(b, "cfg", None), "max_turns", None),
+                    max_seconds=self.cfg.max_seconds,
+                )
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
             log(f"task {t.id} timeout: {message}")

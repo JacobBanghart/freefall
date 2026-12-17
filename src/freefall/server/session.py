@@ -287,6 +287,7 @@ class Session:
         # text), dropped when it is cleared, when the mode changes and after
         # HISTORY_TTL_S. In this session only; never in run logs.
         self._history = []  # (brain clock, mode, request, result, from_user)
+        self.questions = {}  # task id -> what it asked the user, when it ended asking
         self.guide_history = []  # Guide mode: (question, what was said and shown), oldest first
         self.planning = None  # the Brain of the running task, for draw.event feedback
         self.draw_notes = []  # draw.event feedback that arrived between tasks (next task's hints)
@@ -763,6 +764,9 @@ class Session:
             # "user": typed, spoken or re-activated in the app. The app's
             # memory keeps only these, never a task the model added.
             origin="user" if t.id in self.user_tasks else "model",
+            # The task ended putting this question to the user, who answers
+            # with a new request: a client can show it, not guess from text.
+            **({"question": self.questions[t.id]} if t.id in self.questions else {}),
         )
 
     async def publish_tasks(self, completed=None, candidate=None):
@@ -1023,6 +1027,8 @@ class Session:
                 self.remember(t, outcome)
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.
+            if result.status == "asked" and result.summary:
+                self.questions[t.id] = result.summary[:500]
             if result.status in ("done", "asked"):
                 self.tasks.note(result.summary or result.status, t.id)
                 if getattr(b, "recording", None) is not None:

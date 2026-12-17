@@ -158,3 +158,32 @@ def test_routine_payload_goes_out_even_after_done_was_sent():
             assert take_updates(s) == []
 
     asyncio.run(run())
+
+
+def test_a_task_that_ends_asking_sends_its_question():
+    # The model said a question and stopped (status "asked"): the client gets
+    # it as data on the task's update, and needn't guess from the said text.
+    from types import SimpleNamespace
+
+    from freefall.brain.loop import RunResult
+
+    async def run():
+        async with session() as s:
+            t = s.tasks.add("help me with the FUTO fixes")
+            asked = RunResult(
+                status="asked", summary="First change: turn off Block offensive words. Do it? Reply yes or skip."
+            )
+            b = SimpleNamespace(
+                run=AsyncMock(return_value=asked), cfg=SimpleNamespace(guide=False), said=[asked.summary]
+            )
+            s.fresh = AsyncMock()
+            await s.plan(b, t)
+            rows = [r for r in take_updates(s) if r["task_id"] == t.id]
+            assert rows[-1]["state"] == "done"
+            assert rows[-1]["question"] == asked.summary
+            other = s.tasks.add("open settings")
+            s.tasks.done(other.id)
+            await s.publish_tasks()
+            assert "question" not in take_updates(s)[0]
+
+    asyncio.run(run())

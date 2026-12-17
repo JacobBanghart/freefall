@@ -329,6 +329,18 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
                             (state, false) => format!("not finished ({state}); {last}"),
                         };
                         mem.record(&t.title, &outcome);
+                        // The brain says when a task ended asking the user something.
+                        if let Some(q) = t.question.as_deref().filter(|q| !q.trim().is_empty()) {
+                            mem.ask(q);
+                            // Typed: Freefall comes forward with the question, as it
+                            // does to confirm. Live asks and hears the answer by voice.
+                            if !live_on {
+                                ui(Update::Asked(q.to_string()));
+                                if let Err(e) = ferrotwin_apps::launch(APP_ID) {
+                                    say(ui, format!("could not come forward to ask: {e:?}"));
+                                }
+                            }
+                        }
                         mem.save();
                         c.set_memory(&mem.context())?;
                     } else {
@@ -371,18 +383,6 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
         shown_results = c.results.len();
         for line in &c.said[shown_said..] {
             say(ui, format!("say: {line}"));
-            // A question waits for a typed answer: Freefall comes forward with it,
-            // as it does to confirm, so it isn't missed in the app at work.
-            if is_question(line) {
-                mem.ask(line);
-                mem.save();
-            }
-            if !live_on && is_question(line) {
-                ui(Update::Asked(line.clone()));
-                if let Err(e) = ferrotwin_apps::launch(APP_ID) {
-                    say(ui, format!("could not come forward to ask: {e:?}"));
-                }
-            }
         }
         shown_said = c.said.len();
         while let Some(bytes) = c.voice.pop_front() {
@@ -432,13 +432,6 @@ fn run(s: &Settings, cmds: &Receiver<Cmd>, confirms: Receiver<bool>, ui: &impl F
             }
         }
     }
-}
-
-/// The agent's line asks the user something: a sentence in it ends in a
-/// question mark ("Should I do that? Reply yes or skip.").
-pub(crate) fn is_question(line: &str) -> bool {
-    let line = line.trim_end();
-    line.ends_with('?') || line.contains("? ")
 }
 
 fn say(ui: &impl Fn(Update), line: String) {
@@ -511,14 +504,3 @@ pub fn play_recording(cmds: Sender<Cmd>, pcm24: Vec<i16>, tail: Duration) {
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::is_question;
-
-    #[test]
-    fn a_line_ending_in_a_question_mark_asks() {
-        assert!(is_question("First one: turn off Block offensive words. Should I make this change? "));
-        assert!(is_question("First change: turn off Block offensive words. Should I do that? Reply yes or skip."));
-        assert!(!is_question("Done: the setting is off."));
-    }
-}

@@ -629,6 +629,8 @@ public struct TaskUpdated: Codable, Equatable, Sendable {
     /// "user" when the user started it (typed, spoken, re-activated); "model"
     /// for a task the model added. Memory keeps only "user" tasks.
     public var origin: String?
+    /// The task ended asking the user this; the answer comes as a new request.
+    public var question: String?
     public init(taskID: String, state: String, title: String, notes: [String]? = nil, origin: String? = nil) {
         self.task_id = taskID
         self.state = state
@@ -657,6 +659,7 @@ public struct TaskUpdated: Codable, Equatable, Sendable {
             notes = nil
         }
         origin = try? c.decode(String.self, forKey: .origin)
+        question = try? c.decode(String.self, forKey: .question)
         routine = try? c.decode(RoutinePlan.self, forKey: .routine)
     }
 }

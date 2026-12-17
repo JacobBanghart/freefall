@@ -52,3 +52,31 @@ def test_a_no_skips_that_change_but_the_task_goes_on():
 def test_ask_needs_a_question():
     assert parse_line('ask "Turn off Block slurs?"').verb == "ask"
     assert isinstance(parse_line('ask ""'), Rejected)
+
+
+def test_a_no_over_the_wire_does_not_stop_a_session_run(monkeypatch):
+    """Over a session (the phone), a no to `ask` once stopped the whole run as a denied line."""
+    from test_background_recovery import planner
+    from test_server import ack, client, send, until
+
+    from brain_host import as_brain_host
+
+    as_brain_host(monkeypatch, "macos")
+    seen = []
+    planner(monkeypatch, [['ask "Turn on Dark theme?"'], ['open "Safari"', 'done "left dark theme alone"']], seen)
+
+    async def run():
+        async with client("background", platform="macos") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "input.text.append", text="turn on dark theme, ask me first")
+            q = await until(ws, "confirm.request")
+            await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=False)
+            nxt = (await until(ws, "computer.commands"))["cmds"][0]
+            assert nxt["line"] == 'open "Safari"'
+            await ack(ws, nxt)
+            last = (await until(ws, "computer.commands"))["cmds"][0]
+            await ack(ws, last)
+            await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())
+    assert "they answered no" in seen[1][1]

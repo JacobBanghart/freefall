@@ -928,7 +928,10 @@ class Brain:
         if self.extend_deadline is not None and waited > 0:
             self.extend_deadline(waited)
         answer = "yes" if yes else "no (or no answer)"
-        timing.extra["verdict"] = "allow" if yes else "deny"
+        # The ask itself ran: a no is the user's answer, not a refused line
+        # (a "deny" verdict stops a session's run).
+        timing.extra["verdict"] = "allow"
+        timing.extra["answer"] = "yes" if yes else "no"
         timing.extra["asked_s"] = round(waited, 1)
         self.confirmed.append(f"{cmd.as_written} (the user answered {answer})")
         self.asked.append(f"{cmd.as_written} (the model asked; {answer})")

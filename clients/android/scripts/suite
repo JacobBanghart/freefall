@@ -118,6 +118,8 @@ def start_task(serial: str, task: dict, scratch: Path) -> None:
     # turns that service off: ensure_accessibility turns it back on. Emulators only.
     shell(serial, "input keyevent KEYCODE_HOME")
     shell(serial, f"am force-stop {PKG}")
+    # Settings reopens where it was left: start each task from its first page.
+    shell(serial, "am force-stop com.android.settings")
     for cmd in task.get("setup", []):
         shell(serial, cmd)
     reach = task.get("reach", "com.android.settings")
@@ -155,6 +157,8 @@ def judge(serial: str, task: dict, run: dict | None) -> tuple[bool, list[str]]:
             why.append(f"{check['cmd']!r} gave {got!r}, wanted /{check['expect']}/")
     if "summary" in task and not re.search(task["summary"], run.get("summary") or ""):
         why.append(f"summary {run.get('summary')!r} lacks /{task['summary']}/")
+    if "status" in task and not re.search(task["status"], run.get("status") or ""):
+        why.append(f"status {run.get('status')!r}, wanted /{task['status']}/")
     return not why, why
 
 

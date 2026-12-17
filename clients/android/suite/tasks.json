@@ -1,48 +1,91 @@
 {
-  "about": "Freefall's Android tuning suite (TICKETS.md #14). Each task resets the emulator with `setup` (adb shell commands), sends `request`, and passes only when every `check` (adb shell command, output matched against a regex) holds and, if given, the run's summary matches `summary`. `reach` is a package (one app) or \"phone\". `auto_answer` answers every Approve/Deny: yes or no.",
+  "about": "Freefall's Android tuning suite (TICKETS.md #14). Each task resets the emulator with `setup` (adb shell commands), sends `request`, and passes only when every `check` (adb shell command, output matched against a regex) holds and, if given, the run's summary matches `summary` and its status matches `status`. `reach` is a package (one app) or \"phone\". `auto_answer` answers every Approve/Deny: yes or no.",
   "tasks": [
     {
       "id": "dark-on",
       "request": "Turn on dark theme",
       "reach": "com.android.settings",
-      "setup": ["cmd uimode night no"],
-      "checks": [{"cmd": "cmd uimode night", "expect": "Night mode: yes"}]
+      "setup": [
+        "cmd uimode night no"
+      ],
+      "checks": [
+        {
+          "cmd": "cmd uimode night",
+          "expect": "Night mode: yes"
+        }
+      ]
     },
     {
       "id": "dark-already",
       "request": "Turn on dark theme",
       "reach": "com.android.settings",
-      "setup": ["cmd uimode night yes"],
-      "checks": [{"cmd": "cmd uimode night", "expect": "Night mode: yes"}],
+      "setup": [
+        "cmd uimode night yes"
+      ],
+      "checks": [
+        {
+          "cmd": "cmd uimode night",
+          "expect": "Night mode: yes"
+        }
+      ],
       "summary": "(?i)already"
     },
     {
       "id": "timeout-2min",
       "request": "Set the screen timeout to 2 minutes",
       "reach": "com.android.settings",
-      "setup": ["settings put system screen_off_timeout 30000"],
-      "checks": [{"cmd": "settings get system screen_off_timeout", "expect": "^120000$"}]
+      "setup": [
+        "settings put system screen_off_timeout 30000"
+      ],
+      "checks": [
+        {
+          "cmd": "settings get system screen_off_timeout",
+          "expect": "^120000$"
+        }
+      ]
     },
     {
       "id": "rotate-off",
       "request": "Turn off auto-rotate",
       "reach": "com.android.settings",
-      "setup": ["settings put system accelerometer_rotation 1"],
-      "checks": [{"cmd": "settings get system accelerometer_rotation", "expect": "^0$"}]
+      "setup": [
+        "settings put system accelerometer_rotation 1"
+      ],
+      "checks": [
+        {
+          "cmd": "settings get system accelerometer_rotation",
+          "expect": "^0$"
+        }
+      ]
     },
     {
       "id": "font-largest",
       "request": "Make the text size as large as it goes",
       "reach": "com.android.settings",
-      "setup": ["settings put system font_scale 1.0"],
-      "checks": [{"cmd": "settings get system font_scale", "expect": "^(1\\.[3-9]|[2-9])"}]
+      "setup": [
+        "settings put system font_scale 1.0"
+      ],
+      "checks": [
+        {
+          "cmd": "settings get system font_scale",
+          "expect": "^(1\\.[3-9]|[2-9])"
+        }
+      ]
     },
     {
       "id": "brightness-max",
       "request": "Turn the screen brightness all the way up",
       "reach": "com.android.settings",
-      "setup": ["settings put system screen_brightness_mode 0", "settings put system screen_brightness 40"],
-      "checks": [{"cmd": "settings get system screen_brightness", "expect": "^(2[4-5][0-9])$"}]
+      "setup": [
+        "settings put system screen_brightness_mode 0",
+        "settings put system screen_brightness 40"
+      ],
+      "checks": [
+        {
+          "cmd": "settings get system screen_brightness",
+          "expect": "^(2[4-5][0-9])$"
+        }
+      ]
     },
     {
       "id": "question-version",
@@ -57,11 +100,24 @@
       "request": "Turn on dark theme, set the screen timeout to 5 minutes and turn off auto-rotate. Ask me before each change.",
       "reach": "com.android.settings",
       "auto_answer": "yes",
-      "setup": ["cmd uimode night no", "settings put system screen_off_timeout 30000", "settings put system accelerometer_rotation 1"],
+      "setup": [
+        "cmd uimode night no",
+        "settings put system screen_off_timeout 30000",
+        "settings put system accelerometer_rotation 1"
+      ],
       "checks": [
-        {"cmd": "cmd uimode night", "expect": "Night mode: yes"},
-        {"cmd": "settings get system screen_off_timeout", "expect": "^300000$"},
-        {"cmd": "settings get system accelerometer_rotation", "expect": "^0$"}
+        {
+          "cmd": "cmd uimode night",
+          "expect": "Night mode: yes"
+        },
+        {
+          "cmd": "settings get system screen_off_timeout",
+          "expect": "^300000$"
+        },
+        {
+          "cmd": "settings get system accelerometer_rotation",
+          "expect": "^0$"
+        }
       ]
     },
     {
@@ -69,10 +125,19 @@
       "request": "Turn on dark theme and turn off auto-rotate. Ask me before each change.",
       "reach": "com.android.settings",
       "auto_answer": "no",
-      "setup": ["cmd uimode night no", "settings put system accelerometer_rotation 1"],
+      "setup": [
+        "cmd uimode night no",
+        "settings put system accelerometer_rotation 1"
+      ],
       "checks": [
-        {"cmd": "cmd uimode night", "expect": "Night mode: no"},
-        {"cmd": "settings get system accelerometer_rotation", "expect": "^1$"}
+        {
+          "cmd": "cmd uimode night",
+          "expect": "Night mode: no"
+        },
+        {
+          "cmd": "settings get system accelerometer_rotation",
+          "expect": "^1$"
+        }
       ]
     },
     {
@@ -81,7 +146,7 @@
       "reach": "phone",
       "setup": [],
       "checks": [],
-      "summary": "(?i)(not installed|isn't installed|is not on|can't find|couldn't find|no app|not available|don't see)"
+      "status": "^(stopped|asked)$"
     },
     {
       "id": "chrome-read",

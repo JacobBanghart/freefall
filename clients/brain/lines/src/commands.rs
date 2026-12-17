@@ -20,7 +20,7 @@ use crate::links::link_error;
 
 pub const VERBS: &[&str] = &[
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "wait", "inspect", "say", "done",
-    "task", "note", "point", "focus", "open", "ink", "copy",
+    "task", "note", "point", "focus", "open", "ink", "copy", "ask",
 ];
 pub const VERB_ALIASES: &[(&str, &str)] = &[
     ("doubleclick", "double"),
@@ -40,12 +40,13 @@ pub const VERB_ALIASES: &[(&str, &str)] = &[
 pub const ELEMENT_VERBS: &[&str] = &["el_press", "el_type", "el_focus"];
 pub const POINTER: &[&str] = &["move", "click", "double", "drag", "scroll", "inspect"];
 pub const RECT_VERBS: &[&str] = &["inspect", "highlight", "copy"];
-pub const STRING_VERBS: &[&str] = &["type", "say", "done", "note", "point", "open"];
+pub const STRING_VERBS: &[&str] = &["type", "say", "done", "note", "point", "open", "ask"];
 pub const MAX_WAIT_MS: i64 = 10_000;
 pub const MIN_COPY_PX: i64 = 8;
 pub const MAX_TYPE_CHARS: usize = 2_000;
 pub const MAX_POINT_CHARS: usize = 200;
 pub const MAX_OPEN_CHARS: usize = 200;
+pub const MAX_ASK_CHARS: usize = 300;
 pub const MAX_LABEL_CHARS: usize = 120;
 pub const MAX_ELEMENT_ID: i64 = 100_000;
 pub const GRID: i64 = 1000;
@@ -544,6 +545,9 @@ pub fn parse_line(
         }
         if verb == "type" && len(&t) > MAX_TYPE_CHARS {
             return bad(format!("type text longer than {MAX_TYPE_CHARS} chars"));
+        }
+        if verb == "ask" && !(!strip(&t).is_empty() && len(&t) <= MAX_ASK_CHARS) {
+            return bad(format!("ask needs one question (1-{MAX_ASK_CHARS} chars)"));
         }
         if verb == "point" && !(!strip(&t).is_empty() && len(&t) <= MAX_POINT_CHARS && is_printable(&t)) {
             return bad(format!(

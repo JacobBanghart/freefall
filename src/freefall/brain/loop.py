@@ -333,6 +333,12 @@ class Brain:
         self._turn_strokes = 0
         self._stroke_points = 0
         self._stroke_capped = False
+        # An `ask` ran this turn: the rest of the turn waits for the answer,
+        # which the model reads next turn (the run goes on either way).
+        self._ask_turn = False
+        # Set by the session: give the task's time limit back the seconds the
+        # user took to answer an `ask` (None: no limit to extend).
+        self.extend_deadline: Callable[[float], None] | None = None
         self._opened: str | None = None  # name of the last `open "..."` that ran
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
@@ -882,6 +888,47 @@ class Brain:
         finally:
             self.gate.confirm = confirm
 
+    async def _ask_user(self, cmd: Command, timing: ActionTiming) -> None:
+        """`ask "question"`: the model checks with the user in the middle of
+        a task. The run waits on the same Approve/Deny prompt the gate uses
+        (even with confirmations off: the model asked), then goes on with the
+        answer as feedback; the task does not end. The wait is given back to
+        the task's time limit. No prompt to ask on (dry run, or a session
+        without one) counts as no."""
+        text = cmd.args["text"]
+        self._ask_turn = True
+        self.print(f'ask: "{text}"')
+        confirm = self.gate.confirm
+        yes = False
+        started = time.monotonic()
+        if confirm is not None and not self.cfg.dry_run:
+            self._answering = True
+            self._asked_t = started
+            try:
+                yes = await confirm(cmd, Verdict("confirm", "the model asks"))
+            except Exception:
+                yes = False
+            finally:
+                self._answering = False
+                self._answered_t = time.monotonic()
+        waited = time.monotonic() - started
+        if self.extend_deadline is not None and waited > 0:
+            self.extend_deadline(waited)
+        answer = "yes" if yes else "no (or no answer)"
+        timing.extra["verdict"] = "allow" if yes else "deny"
+        timing.extra["asked_s"] = round(waited, 1)
+        self.confirmed.append(f"{cmd.as_written} (the user answered {answer})")
+        self.asked.append(f"{cmd.as_written} (the model asked; {answer})")
+        self.feedback.append(
+            f"You asked the user {text!r} and they answered {answer}. "
+            + (
+                "Do it now, then go on with the task."
+                if yes
+                else "Don't do that one; go on with the rest of the task, or done if nothing is left."
+            )
+        )
+        self._log("ask", line=cmd.raw, answer="yes" if yes else "no", waited_s=round(waited, 1))
+
     async def _dispatch(
         self,
         cmd: Command,
@@ -905,6 +952,19 @@ class Brain:
         if "draw_checked" not in timing.extra and self.refuses_draw(cmd, timing, assessment):
             return
         if "stroke_checked" not in timing.extra and self.skips_past_stroke_limit(cmd, timing, assessment):
+            return
+        if self._ask_turn or cmd.verb == "ask":
+            if assessment is not None:
+                assessment.cancel()
+            self._not_run(cmd)
+            timing.dispatched_t = self.clock.now()
+            if self._ask_turn:
+                timing.extra["verdict"] = "deny"
+                timing.extra["soft"] = True
+                self.confirmed.append(f"{cmd.as_written} (skipped: it waits for the answer to ask)")
+            else:
+                await self._ask_user(cmd, timing)
+            self._finish_timing(timing)
             return
         if cmd.verb in MUTATING and self._repeats(cmd):
             self._not_run(cmd)
@@ -1810,6 +1870,7 @@ class Brain:
             self._inspected = self._showed = self._refused_turn = False
             self._turn_strokes = self._stroke_points = 0
             self._stroke_capped = False
+            self._ask_turn = False
             self._turn_verbs = set()
             self._turn_actions, self._repeat_blocked = [], []
             changes0 = getattr(self.ring, "changes", None)

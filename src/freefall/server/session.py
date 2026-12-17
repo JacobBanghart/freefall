@@ -993,7 +993,9 @@ class Session:
         try:
             await self.publish_tasks()
             await self.label("Thinking")
-            async with asyncio.timeout(self.cfg.max_seconds):
+            async with asyncio.timeout(self.cfg.max_seconds) as limit:
+                # Time spent waiting on the user's answer to an `ask` doesn't count.
+                b.extend_deadline = lambda s: limit.reschedule((limit.when() or 0) + s) if limit.when() else None
                 await self.fresh()
                 self.planning = b
                 try:

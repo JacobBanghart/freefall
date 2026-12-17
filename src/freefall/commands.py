@@ -65,6 +65,7 @@ VERBS = {
     "open",
     "ink",
     "copy",
+    "ask",
 } | INK_VERBS
 VERB_ALIASES = {
     "doubleclick": "double",
@@ -107,12 +108,13 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight", "copy"}
 # refused in code (brain and client), so a verb added later is refused until
 # it is listed here.
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
-STRING_VERBS = {"type", "say", "done", "note", "point", "open"}
+STRING_VERBS = {"type", "say", "done", "note", "point", "open", "ask"}
 MAX_WAIT_MS = 10_000
 MIN_COPY_PX = 8  # copy X Y W H: smaller than this is a slip, not a picture
 MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
 MAX_OPEN_CHARS = 200
+MAX_ASK_CHARS = 300
 MAX_LABEL_CHARS = 120
 MAX_ELEMENT_ID = 100_000
 _ELEMENT = re.compile(r"#(\d{1,6})\b(.*)$", re.S)
@@ -188,6 +190,8 @@ def element_text(cmd: "Command") -> str:
 def describe_command(cmd: "Command") -> str:
     """The line plus what an element id stands for, for the confirmation pill
     and logs: `press #12 (button "Send")`."""
+    if cmd.verb == "ask":
+        return cmd.args["text"]  # the question itself, on the Approve/Deny card
     what = element_text(cmd)
     return f"{cmd.raw} ({what})" if what else cmd.raw
 
@@ -425,6 +429,8 @@ def parse_line(
         text = _unquote(rest)
         if verb in {"type"} and not text:
             return bad("type needs text")
+        if verb == "ask" and not (text.strip() and len(text) <= MAX_ASK_CHARS):
+            return bad(f"ask needs one question (1-{MAX_ASK_CHARS} chars)")
         if verb == "type" and len(text) > MAX_TYPE_CHARS:
             return bad(f"type text longer than {MAX_TYPE_CHARS} chars")
         if verb == "point" and not (text.strip() and len(text) <= MAX_POINT_CHARS and text.isprintable()):

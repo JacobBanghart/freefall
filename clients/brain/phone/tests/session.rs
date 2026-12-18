@@ -31,7 +31,35 @@ struct Fake {
 }
 
 impl Llm for Fake {
-    fn complete(&self, req: LlmRequest) -> Result<LlmReply, String> {
+    /// The scripted reply, streamed a few bytes at a time (on char
+    /// boundaries), as Anthropic's text deltas come.
+    fn stream(&self, req: LlmRequest, on_text: &mut dyn FnMut(&str) -> bool) -> Result<LlmReply, String> {
+        let whole = self.reply(req);
+        let mut sent = String::new();
+        let mut piece = String::new();
+        for ch in whole.text.chars() {
+            piece.push(ch);
+            if piece.len() >= 5 {
+                sent.push_str(&piece);
+                if !on_text(&std::mem::take(&mut piece)) {
+                    // The reader closed the stream: what came so far.
+                    return Ok(LlmReply {
+                        text: sent,
+                        stop_reason: None,
+                        ..whole
+                    });
+                }
+            }
+        }
+        if !piece.is_empty() {
+            on_text(&piece);
+        }
+        Ok(whole)
+    }
+}
+
+impl Fake {
+    fn reply(&self, req: LlmRequest) -> LlmReply {
         let mut calls = self.calls.lock().unwrap();
         let text = if req.model == DONE_MODEL {
             let n = calls.iter().filter(|r| r.model == DONE_MODEL).count();
@@ -42,7 +70,7 @@ impl Llm for Fake {
             (self.plan)(n, &req)
         };
         calls.push(req);
-        Ok(LlmReply {
+        LlmReply {
             text,
             usage: Usage {
                 input: 100,
@@ -51,7 +79,7 @@ impl Llm for Fake {
                 cache_write: 0,
             },
             stop_reason: Some("end_turn".into()),
-        })
+        }
     }
 }
 
@@ -336,6 +364,24 @@ fn a_no_to_a_tap_on_send_stops_the_task() {
 }
 
 #[test]
+fn a_line_runs_as_soon_as_it_ends_in_the_reply() {
+    // The no to the first line comes while the reply still streams: the
+    // stream is closed there, so the second line never arrives.
+    let mut s = Setup::new("reply to Bob", |_, _| "press #2\npress #1\nnote \"sent\"\n".into());
+    s.tree = vec![button("Reply", 100), button("Send", 200)];
+    s.approve = false;
+    let run = s.run();
+    assert_eq!(run.confirms, ["press #2 (button \"Send\")"]);
+    let turn = run.record.iter().find(|r| r["type"] == "turn_done").unwrap();
+    let text = turn["text"].as_str().unwrap();
+    assert!(text.starts_with("press #2\n") && !text.contains("press #1"), "{text:?}");
+    assert_eq!(turn["commands"], 1);
+    assert_eq!(turn["stop_reason"], Value::Null);
+    assert!(turn["ttft_ms"].as_f64().is_some(), "{turn}");
+    assert_eq!(turn["input_tokens"], 100, "usage as far as it was told");
+}
+
+#[test]
 fn a_no_to_ask_goes_on() {
     let mut s = Setup::new("clear my notifications", |n, _| match n {
         0 => "ask \"Clear all 12 notifications?\"".into(),
@@ -344,7 +390,11 @@ fn a_no_to_ask_goes_on() {
     s.approve = false;
     let run = s.run();
     assert_eq!(run.confirms, ["Clear all 12 notifications?"]);
-    assert!(run.user(1).contains("they answered no (or no answer)"), "{}", run.user(1));
+    assert!(
+        run.user(1).contains("they answered no (or no answer)"),
+        "{}",
+        run.user(1)
+    );
     assert_eq!(run.ended().0, "done");
 }
 

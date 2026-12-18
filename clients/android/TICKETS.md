@@ -280,7 +280,14 @@ and only swaps the WebSocket for it. It includes:
 The app calls Claude with ferrotwin-http. It's selected with freefall.json `"brain": "phone"` and
 `"anthropic_key"`, which is never logged. `scripts/suite --phone-brain` runs the suite that way.
 
-**Left out for now:** streaming (each reply comes whole before its lines run), Live and voice,
+**Streaming** (2026-12-18): the reply streams (Anthropic SSE), and each command line runs as soon as
+it ends, as in Python. A refused line, a "no", a stop or the user's Stop closes the stream; the
+turn's record then has the text so far, the usage as far as it was told and no stop reason. The run
+record now has `ttft_ms`. It needs ferrotwin-http's `stream` (ferrotwin `a411cf4` on
+`accessibility/checkable`): Android's adapter streams with HttpURLConnection; iOS's doesn't yet (the
+body would come whole). Not yet seen on the emulator.
+
+**Left out for now:** Live and voice,
 inspect, point, draw and copy, several tasks at once, app notes, early done, and the remote risk
 decider. A "no" to a gated line stops the task as Python does ("press #2 was denied"; a "no" to
 `ask` still goes on). One difference left: a line the gate denies outright gets feedback and the

@@ -32,7 +32,8 @@ are approved at a dollar or two per config.
     `android.view.View`, checkable.
 12. #7 Approvals. **Done** (owner's picks): typed approvals show on a card over the app at
     work; only irreversible actions ask; the wait stays 60 s.
-13. #12 Brain on the phone: the owner decides before it's built.
+13. #12 Brain on the phone. **Built** (owner OK): `"brain": "phone"`; ties the devbox brain on
+    the suite (21/24 each), a little faster and cheaper. Not yet tried on the real phone.
 14. #8 Revisit the limits once there are 50+ runs.
 15. #18 Let Freefall read Security & privacy. **Done** (owner OK): `accessibility-tool = true`;
     the suite's Show passwords task passes.
@@ -263,7 +264,41 @@ user had to step in.
 
 **Done when:** there are numbers for both modes on the same tasks, enough to decide.
 
-**OK needed:** yes, before building: it's a big change in direction.
+**OK needed:** yes, before building: it's a big change in direction. **Owner: yes (2026-12-17).**
+
+**Built:** crate `clients/brain/phone` (`freefall-phone-brain`). It speaks the brain protocol over
+core's in-memory transport, so the app keeps its whole flow (card approvals, task updates, memory)
+and only swaps the WebSocket for it. It includes:
+- the Android goal prompt, rendered from Python, with a parity test (`tests/test_phone_prompt_parity.py`)
+- the element table, matching Python's output
+- the gate's deny rules and the "irreversible only" policy
+- the repeat and cycle guards
+- the Haiku done check, with the same capped retries as Python
+- the plain "left the app" stop
+- run records that `runs-stats` reads
+
+The app calls Claude with ferrotwin-http. It's selected with freefall.json `"brain": "phone"` and
+`"anthropic_key"`, which is never logged. `scripts/suite --phone-brain` runs the suite that way.
+
+**Left out for now:** streaming (each reply comes whole before its lines run), Live and voice,
+inspect, point, draw and copy, several tasks at once, app notes, early done, and the remote risk
+decider. One difference on purpose: a "no" to a gated line skips that line and the task goes on
+(Python stops).
+
+**Results (emulator, same build, same config, 2 × 12 tasks):**
+
+| Brain | Passed | Median time a task | Median $ a run |
+|---|---|---|---|
+| devbox (Python) | 21/24 | 16.9 s | 0.026 |
+| phone (Rust) | 21/24 | 14.0 s | 0.022 |
+
+Both failed rotate-cant twice; the phone brain's third failure was one dark-on, the devbox
+brain's was one brightness-cant. On the emulator the "phone" still shares the devbox's network,
+so the real-phone gain (no screenshot upload over cellular) is still to be measured.
+
+**Next:** try it on the owner's phone once it's back. That means putting the key on the phone (in
+the app's private freefall.json for now; Android Keystore later). Then run a few real tasks and
+compare mobile data and time with the devbox brain.
 
 ## 13. Rewrite the Android prompt around the goal
 

@@ -108,6 +108,15 @@ fn redact_typed(line: &str) -> String {
     }
 }
 
+/// The line as a stop reason names it: typed text redacted (dispatch.py).
+fn redact_line(cmd: &Command) -> String {
+    if ["type", "el_type", "write"].contains(&cmd.verb.as_str()) {
+        "type [redacted]".into()
+    } else {
+        cmd.raw.clone()
+    }
+}
+
 /// A client refusal the planner can work around, and how (`RECOVERY_HINTS`).
 fn recovery_hint(code: &str) -> Option<&'static str> {
     Some(match code {
@@ -444,7 +453,7 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                    "elements": table.as_ref().map_or(0, |t| t.elements.len())}),
         );
         self.w.set_label("Thinking");
-        let reply = self.llm.complete(LlmRequest {
+        let req = LlmRequest {
             model: self.cfg.model.clone(),
             system,
             cache_system: true,
@@ -456,6 +465,28 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             max_tokens: self.cfg.max_tokens,
             effort: self.cfg.effort.clone(),
             stop_sequences: vec!["</invoke>".into()],
+        };
+        let mut parser = LineParser::new(
+            Some(frame.width),
+            Some(frame.height),
+            PIXELS,
+            table.as_ref().map(Table::for_parser),
+            false,
+        )
+        .expect("pixels need no frame size");
+        let mut n_cmds = 0;
+        let mut flow = Flow::Next;
+        // Each line runs as soon as it ends in the streamed reply; a refused
+        // line, a stop or the user's Stop closes the stream (the loop's turn).
+        let llm = self.llm;
+        let asked = Instant::now();
+        let mut ttft_ms: Option<f64> = None;
+        let reply = llm.stream(req, &mut |piece| {
+            if ttft_ms.is_none() && !piece.is_empty() {
+                ttft_ms = Some((asked.elapsed().as_secs_f64() * 1e4).round() / 10.0);
+            }
+            let parsed = parser.feed(piece);
+            self.run_lines(parsed, &mut n_cmds, &mut flow, &frame, table.as_ref())
         });
         let reply = match reply {
             Ok(r) => r,
@@ -467,46 +498,21 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                 return Ok(true);
             }
         };
+        if matches!(flow, Flow::Next) && !self.w.stopped {
+            // The whole reply came: its last line may have no newline.
+            let rest = parser.flush();
+            self.run_lines(rest, &mut n_cmds, &mut flow, &frame, table.as_ref());
+        }
         let u = reply.usage;
         self.usage.input += u.input;
         self.usage.output += u.output;
         self.usage.cache_read += u.cache_read;
         self.usage.cache_write += u.cache_write;
-        let mut parser = LineParser::new(
-            Some(frame.width),
-            Some(frame.height),
-            PIXELS,
-            table.as_ref().map(Table::for_parser),
-            false,
-        )
-        .expect("pixels need no frame size");
-        let mut parsed = parser.feed(&reply.text);
-        parsed.extend(parser.flush());
-        // A stop sent while the model wrote: nothing of this reply runs.
-        self.w.drain();
-        let mut n_cmds = 0;
-        let mut flow = Flow::Next;
-        for p in parsed {
-            if self.w.stopped {
-                break;
-            }
-            match p {
-                Parsed::Rejected(r) => self.feedback.push(format!("rejected {}: {}", repr(&r.raw), r.reason)),
-                Parsed::Command(c) => {
-                    n_cmds += 1;
-                    if !matches!(flow, Flow::Next) || self.done_summary.is_some() {
-                        // `done` ends the turn; a refusal skips the rest.
-                        continue;
-                    }
-                    flow = self.dispatch(c, &frame, table.as_ref());
-                }
-            }
-        }
         o.commands += n_cmds;
         self.rec.event(
             "turn_done",
             json!({"turn": turn, "commands": n_cmds, "text": reply.text,
-                   "prose": parser.prose.iter().rev().take(5).rev().collect::<Vec<_>>(), "ttft_ms": null,
+                   "prose": parser.prose.iter().rev().take(5).rev().collect::<Vec<_>>(), "ttft_ms": ttft_ms,
                    "input_tokens": u.input, "output_tokens": u.output,
                    "cache_read_tokens": u.cache_read, "cache_write_tokens": u.cache_write,
                    "stop_reason": reply.stop_reason}),
@@ -544,6 +550,37 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                 .turn_verbs
                 .iter()
                 .all(|v| ["say", "note", "task"].contains(&v.as_str()))
+    }
+
+    /// Run the lines a piece of the reply completed, in order: `done` ends
+    /// the turn's lines, a refusal skips the rest. False: stop reading the
+    /// reply (a line was refused, or the task stops).
+    fn run_lines(
+        &mut self,
+        parsed: Vec<Parsed>,
+        n_cmds: &mut u32,
+        flow: &mut Flow,
+        frame: &Frame,
+        table: Option<&Table>,
+    ) -> bool {
+        // A stop sent while the model wrote: nothing more of this reply runs.
+        self.w.drain();
+        for p in parsed {
+            if self.w.stopped {
+                break;
+            }
+            match p {
+                Parsed::Rejected(r) => self.feedback.push(format!("rejected {}: {}", repr(&r.raw), r.reason)),
+                Parsed::Command(c) => {
+                    *n_cmds += 1;
+                    if !matches!(flow, Flow::Next) || self.done_summary.is_some() {
+                        continue;
+                    }
+                    *flow = self.dispatch(c, frame, table);
+                }
+            }
+        }
+        matches!(flow, Flow::Next) && !self.w.stopped
     }
 
     fn arg(cmd: &Command, k: &str) -> String {
@@ -707,15 +744,12 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                     return Flow::Stop(String::new());
                 }
                 if !yes {
-                    // The user's no: that line is skipped, the task goes on.
+                    // The user's no stops the task, as the session's dispatch
+                    // does (a no to `ask` goes on: see `ask`).
                     self.focus = None;
                     self.done_summary = None;
                     self.confirmed.push(format!("{w} (denied: {reason} (not confirmed))"));
-                    self.feedback.push(format!(
-                        "The user said no to: {w}. Don't do it another way; go on with the rest of the task, \
-                         or done if nothing is left."
-                    ));
-                    return Flow::EndTurn;
+                    return Flow::Stop(format!("{} was denied", redact_line(&cmd)));
                 }
             }
             Verdict::Allow(_) => {}
@@ -1130,5 +1164,24 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
         self.w.emit(ev::TASK_UPDATED, state);
         self.w
             .set_label(if o.status == "cancelled" { "Paused" } else { "Listening" });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_denied_line_hides_typed_text() {
+        let line = |raw: &str| match LineParser::new(Some(1080), Some(2400), PIXELS, None, false)
+            .unwrap()
+            .feed(&format!("{raw}\n"))
+            .pop()
+        {
+            Some(Parsed::Command(c)) => redact_line(&c),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(line("type \"my secret\""), "type [redacted]");
+        assert_eq!(line("press enter"), "press enter");
     }
 }

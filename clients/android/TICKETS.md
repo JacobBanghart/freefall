@@ -33,7 +33,8 @@ are approved at a dollar or two per config.
 12. #7 Approvals. **Done** (owner's picks): typed approvals show on a card over the app at
     work; only irreversible actions ask; the wait stays 60 s.
 13. #12 Brain on the phone. **Built** (owner OK): `"brain": "phone"`; ties the devbox brain on
-    the suite (21/24 each), a little faster and cheaper. Not yet tried on the real phone.
+    the suite (21/24 each), a little faster and cheaper. Not yet tried on the real phone. Since
+    2026-12-18 it streams, stops on a "no", and runs Live (voice); not yet seen on the emulator.
 14. #8 Revisit the limits once there are 50+ runs.
 15. #18 Let Freefall read Security & privacy. **Done** (owner OK): `accessibility-tool = true`;
     the suite's Show passwords task passes.
@@ -280,10 +281,43 @@ and only swaps the WebSocket for it. It includes:
 The app calls Claude with ferrotwin-http. It's selected with freefall.json `"brain": "phone"` and
 `"anthropic_key"`, which is never logged. `scripts/suite --phone-brain` runs the suite that way.
 
-**Left out for now:** streaming (each reply comes whole before its lines run), Live and voice,
+**Streaming** (2026-12-18): the reply streams (Anthropic SSE), and each command line runs as soon as
+it ends, as in Python. A refused line, a "no", a stop or the user's Stop closes the stream; the
+turn's record then has the text so far, the usage as far as it was told and no stop reason. The run
+record now has `ttft_ms`. It needs ferrotwin-http's `stream` (ferrotwin `a411cf4` on
+`accessibility/checkable`): Android's adapter streams with HttpURLConnection; iOS's doesn't yet (the
+body would come whole). Not yet seen on the emulator.
+
+**Live** (2026-12-18): Live works with the phone brain the way the phone's devbox config runs it
+(`live_delegate = true`): Gemini Live (`gemini-live:gemini-4-live`) is only the voice. It hears the
+user and sees a frame every 1 to 3 s, hands each request to the phone brain with `task delegate`,
+hears a `[Freefall note]` when the task ends and says the result. The app sends and gets the same
+events as with the devbox brain (live.start/stop, the microphone, live.state, live.transcript,
+live.activity, say, the voice), so its UI and voice paths are unchanged. A hub thread in the brain
+crate owns the client transport and sends the microphone straight to Live, so it keeps flowing while
+the planner waits on Claude. The voice prompt and its `say` and `task` tools are rendered from
+Python (`live_voice.json`, checked by `tests/test_phone_prompt_parity.py`). The key is freefall.json
+`"gemini_key"` (never logged); the app opens the socket itself (`src/gemini.rs`: rustls with
+Mozilla's roots, ring, over tungstenite). Tested on the host with a fake Gemini socket
+(`clients/brain/phone/tests/live.rs`); a real TLS and WebSocket handshake with a bad key is refused
+by Google as expected (`cargo test -- --ignored a_bad_key`). Not yet seen on the emulator.
+
+**Left out of Live for now:**
+- session resumption: Gemini rotates its socket about every 10 minutes, and Live then ends with
+  "live session closed" (start it again)
+- Live's usage and cost in the run record
+- the full Live agent (act, find, check, draw: Live acting itself, `live_delegate = false`), and
+  the report and remember tools
+- `task add` and a task list (the phone runs one task at a time); `task status` says only whether
+  one runs
+- frames go to Gemini when their bytes change, not by Python's pixel diff, and never as crops
+- a delegated task is recorded as the user's own (`origin: "user"`)
+
+**Left out for now:**
 inspect, point, draw and copy, several tasks at once, app notes, early done, and the remote risk
-decider. One difference on purpose: a "no" to a gated line skips that line and the task goes on
-(Python stops).
+decider. A "no" to a gated line stops the task as Python does ("press #2 was denied"; a "no" to
+`ask` still goes on). One difference left: a line the gate denies outright gets feedback and the
+turn after it (two in a row at most), where Python stops.
 
 **Results (emulator, same build, same config, 2 × 12 tasks):**
 
@@ -296,8 +330,8 @@ Both failed rotate-cant twice; the phone brain's third failure was one dark-on, 
 brain's was one brightness-cant. On the emulator the "phone" still shares the devbox's network,
 so the real-phone gain (no screenshot upload over cellular) is still to be measured.
 
-**Next:** try it on the owner's phone once it's back. That means putting the key on the phone (in
-the app's private freefall.json for now; Android Keystore later). Then run a few real tasks and
+**Next:** try it on the owner's phone once it's back. That means putting the keys on the phone (`anthropic_key`, and
+`gemini_key` for Live, in the app's private freefall.json for now; Android Keystore later). Then run a few real tasks and
 compare mobile data and time with the devbox brain.
 
 ## 13. Rewrite the Android prompt around the goal

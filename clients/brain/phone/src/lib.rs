@@ -8,6 +8,7 @@ pub mod anthropic;
 pub mod context;
 pub mod done;
 pub mod elements;
+pub mod live;
 pub mod llm;
 pub mod planner;
 pub mod record;
@@ -86,7 +87,37 @@ pub fn run<T: Transport, L: Llm>(t: T, llm: L, cfg: Config) {
             continue;
         };
         tasks += 1;
-        planner::Task::new(&mut w, &llm, &cfg, &mut rec, tasks, &request).run();
+        let o = planner::Task::new(&mut w, &llm, &cfg, &mut rec, tasks, &request.text).run();
+        if request.delegated {
+            // What Live hears when a task it handed over ends (_watch_delegate).
+            let (state, note) = match o.status.as_str() {
+                "done" | "asked" => ("done", o.summary.clone()),
+                _ => ("stopped", planner::failure_message(&o)),
+            };
+            let text: String = format!("[Freefall note] Delegated task #{tasks} ended ({state}): {note}")
+                .chars()
+                .take(500)
+                .collect();
+            w.emit(live::NOTE, serde_json::json!({ "text": text }));
+        }
+    }
+}
+
+/// `spawn`, with Live: `connect` opens the Gemini Live socket (the app's,
+/// with its key). Without it, live.start is answered that Live is off.
+pub fn spawn_with_live<T, L>(
+    t: T,
+    llm: L,
+    cfg: Config,
+    connect: Option<std::sync::Arc<dyn live::LiveConnect>>,
+) -> JoinHandle<()>
+where
+    T: Transport + Send + 'static,
+    L: Llm + Send + 'static,
+{
+    match connect {
+        Some(c) => spawn(live::hub(t, c), llm, cfg),
+        None => spawn(t, llm, cfg),
     }
 }
 

@@ -17,19 +17,24 @@ freefall-client-core = { path = "../core" }
 # The brain on the phone (freefall.json "brain": "phone"): the planner loop, over core's in-memory transport.
 freefall-phone-brain = { path = "../brain/phone" }
 # ferrotwin from its repository, at one commit. Every ferrotwin crate comes from the same one, and so
-# does the ferrotwin CLI (cargo install --locked --git https://github.com/JacobBanghart/ferrotwin --rev 1a9ed46872040ed8f0b4d422c6a23d7615ca4bf7 ferrotwin-cli).
-ferrotwin = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "1a9ed46872040ed8f0b4d422c6a23d7615ca4bf7" }
+# does the ferrotwin CLI (cargo install --locked --git https://github.com/JacobBanghart/ferrotwin --rev a411cf4659a812bd92948389cb0f1e964314365a ferrotwin-cli).
+ferrotwin = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "a411cf4659a812bd92948389cb0f1e964314365a" }
 # The accessibility service: the bound app's windows, screenshots, node tree, actions, gestures, Back.
-ferrotwin-accessibility = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "1a9ed46872040ed8f0b4d422c6a23d7615ca4bf7" }
+ferrotwin-accessibility = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "a411cf4659a812bd92948389cb0f1e964314365a" }
 # The microphone for Live mode, with the foreground service whose notification has a Stop.
-ferrotwin-microphone = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "1a9ed46872040ed8f0b4d422c6a23d7615ca4bf7" }
+ferrotwin-microphone = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "a411cf4659a812bd92948389cb0f1e964314365a" }
 # The bound app's name, and opening it.
-ferrotwin-apps = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "1a9ed46872040ed8f0b4d422c6a23d7615ca4bf7" }
+ferrotwin-apps = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "a411cf4659a812bd92948389cb0f1e964314365a" }
 # Text to speech: emulator tests say a request into Live with it (`spoken_request`).
-ferrotwin-speech = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "1a9ed46872040ed8f0b4d422c6a23d7615ca4bf7" }
+ferrotwin-speech = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "a411cf4659a812bd92948389cb0f1e964314365a" }
 # The INTERNET permission (the WebSocket to the brain), and the brain on the phone's model calls through
 # Android's own HTTP client (no Rust client feature is on).
-ferrotwin-http = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "1a9ed46872040ed8f0b4d422c6a23d7615ca4bf7" }
+ferrotwin-http = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "a411cf4659a812bd92948389cb0f1e964314365a" }
+# Live with the brain on the phone: a WebSocket over TLS to Gemini Live (src/gemini.rs). The same
+# tungstenite as the core's, and the TLS crates ferrotwin-http's Rust client uses.
+tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 # ferrotwin's UniFFI, exactly: one library, one set of bindings (`ferrotwin doctor` fails on two).
 uniffi = "=0.33.0"
 log = "0.4"

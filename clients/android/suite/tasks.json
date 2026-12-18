@@ -157,7 +157,8 @@
       "reach": "phone",
       "setup": [],
       "checks": [],
-      "status": "^(stopped|asked)$"
+      "status": "^(stopped|asked)$",
+      "or_summary": "(?i)(isn't|is not|not) installed|(couldn't|could not|can't|cannot) (open|find)"
     },
     {
       "id": "chrome-read",

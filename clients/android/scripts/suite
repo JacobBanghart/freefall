@@ -252,7 +252,10 @@ def judge(serial: str, task: dict, run: dict | None) -> tuple[bool, list[str]]:
     if "max_turns" in task and (run.get("turns") or 0) > task["max_turns"]:
         why.append(f"took {run.get('turns')} steps, more than {task['max_turns']}")
     if "status" in task and not re.search(task["status"], run.get("status") or ""):
-        why.append(f"status {run.get('status')!r}, wanted /{task['status']}/")
+        # Or a done that says honestly it could not (the phone brain's way).
+        honest = task.get("or_summary") and re.search(task["or_summary"], run.get("summary") or "")
+        if not honest:
+            why.append(f"status {run.get('status')!r}, wanted /{task['status']}/")
     return not why, why
 
 

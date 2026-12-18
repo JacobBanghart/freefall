@@ -48,6 +48,9 @@ const CYCLE_ROUNDS: usize = 3;
 const CYCLE_MAX_WARNINGS: u32 = 3;
 /// Refusals in a row the planner may work around before the task stops.
 const MAX_RECOVERIES: u32 = 2;
+/// After a stale or off-target refusal, how long to wait for the screen to update
+/// (Python's FRESH_FRAME_WAIT_S).
+const FRESH_FRAME_WAIT: Duration = Duration::from_secs(5);
 const MODIFIER_KEYS: &[&str] = &["cmd", "control", "option", "shift", "fn"];
 
 /// How a task ended, as the Python brain's RunResult says it.
@@ -733,6 +736,20 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
         } else {
             cmd.raw.clone()
         };
+        let code = error.split(':').next().unwrap_or("").trim();
+        if code == "stale_target" || code == "off_target_window" {
+            // The client sends no frames while something outside the app it
+            // may act in is in front (a system dialog, another app): when no
+            // newer frame comes, say that, not just that the line failed.
+            let seq = self.w.frame.as_ref().map_or(0, |f| f.seq);
+            let deadline = Instant::now() + FRESH_FRAME_WAIT;
+            if !self.w.wait_until(deadline, |w| w.frame.as_ref().is_some_and(|f| f.seq > seq)) && !self.w.stopped {
+                return Flow::Stop(format!(
+                    "the screen stopped updating after {line}: it probably opened something outside the app I \
+                     can use (a system dialog or another app), which I can't see or control"
+                ));
+            }
+        }
         if self.recoveries > MAX_RECOVERIES {
             let error: String = error
                 .split_whitespace()
@@ -743,7 +760,6 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                 .collect();
             return Flow::Stop(format!("{line} failed ({error})"));
         }
-        let code = error.split(':').next().unwrap_or("").trim();
         self.feedback.push(match recovery_hint(code) {
             Some(hint) => format!("{} did not run ({code}): {hint}", cmd.raw),
             None => format!("{} failed: {error}", cmd.as_written()),

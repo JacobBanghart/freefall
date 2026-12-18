@@ -46,10 +46,10 @@ const TEXT_ROLES: &[&str] = &[
 const CYCLE_PERIODS: [usize; 2] = [2, 3];
 const CYCLE_ROUNDS: usize = 3;
 const CYCLE_MAX_WARNINGS: u32 = 3;
-/// The screen loop guard (`SCREEN_LOOP_*` in loop.py): the last 8 acting
-/// turns on at most 2 screens warn, 4 more end the task as stuck, and so does
-/// a second loop in one task.
-const SCREEN_LOOP_TURNS: usize = 8;
+/// The screen loop guard (`SCREEN_LOOP_*` in loop.py): the last 6 turns
+/// (waits too) on at most 2 screens warn; after that, 4 turns in a row on at
+/// most 2 end the task as stuck.
+const SCREEN_LOOP_TURNS: usize = 6;
 const SCREEN_LOOP_SCREENS: usize = 2;
 const SCREEN_LOOP_MORE: usize = 4;
 /// Refusals in a row the planner may work around before the task stops.
@@ -245,7 +245,6 @@ pub struct Task<'a, T: Transport, L: Llm> {
     screens: Vec<String>,
     turn_screen: Option<String>,
     screen_warned_at: Option<usize>,
-    screen_warnings: u32,
     recoveries: u32,
     /// The last line that changed something and ran: (line, client time it
     /// ran, the frame change count before it).
@@ -289,7 +288,6 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             screens: Vec::new(),
             turn_screen: None,
             screen_warned_at: None,
-            screen_warnings: 0,
             recoveries: 0,
             last_action: None,
             opened: false,
@@ -907,6 +905,14 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
     /// True when the run is stuck.
     fn after_repeat(&mut self, changes0: u64, o: &mut Outcome) -> bool {
         let acts = self.turn_actions.clone();
+        if let Some(key) = self.turn_screen.take() {
+            // Every turn counts for the screen loop guard: a wait on a page
+            // that never changes is no progress either.
+            self.screens.push(key);
+            if self.cycle_warned_at.is_none() && self.after_screen_loop(o) {
+                return true;
+            }
+        }
         if acts.is_empty() {
             return false; // a turn without actions neither repeats nor resets
         }
@@ -923,17 +929,10 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             .filter(|a| !lower(a.split(' ').next().unwrap_or("")).eq("wait"))
             .cloned()
             .collect();
-        let acted = !moves.is_empty();
-        if acted {
+        if !moves.is_empty() {
             self.history.push(moves);
-            if let Some(key) = self.turn_screen.clone() {
-                self.screens.push(key);
-            }
         }
         if self.after_cycle(o) {
-            return true;
-        }
-        if acted && self.cycle_warned_at.is_none() && self.after_screen_loop(o) {
             return true;
         }
         if self.repeat_blocked.len() == acts.len() {
@@ -974,53 +973,56 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
         0
     }
 
-    /// `_after_screen_loop`: warn when the last acting turns went between the
-    /// same one or two screens; true (stuck) SCREEN_LOOP_MORE such turns after
-    /// the warning, or on a second loop in the task.
+    /// `_after_screen_loop`: warn when the last turns were on the same one or
+    /// two screens; after that, true (stuck) once SCREEN_LOOP_MORE turns in a
+    /// row are.
     fn after_screen_loop(&mut self, o: &mut Outcome) -> bool {
         let h = &self.screens;
-        let recent = &h[h.len().saturating_sub(SCREEN_LOOP_TURNS)..];
+        let window = if self.screen_warned_at.is_some() {
+            SCREEN_LOOP_MORE
+        } else {
+            SCREEN_LOOP_TURNS
+        };
+        let recent = &h[h.len().saturating_sub(window)..];
         let n = recent.iter().collect::<BTreeSet<_>>().len();
-        if recent.len() < SCREEN_LOOP_TURNS || n > SCREEN_LOOP_SCREENS {
-            self.screen_warned_at = None;
+        if recent.len() < window || n > SCREEN_LOOP_SCREENS {
             return false;
         }
         let len = h.len();
-        let steps = self.history[self.history.len().saturating_sub(4)..]
+        let mut steps = self.history[self.history.len().saturating_sub(4)..]
             .iter()
             .map(|a| a.iter().map(|x| redact_typed(x)).collect::<Vec<_>>().join(" then "))
             .collect::<Vec<_>>()
             .join(" / ");
+        if steps.is_empty() {
+            steps = "waits".into();
+        }
         let screens = if n == 1 {
             "screen".to_string()
         } else {
             format!("{n} screens")
         };
-        let stuck = |o: &mut Outcome, why: String| {
-            o.status = "stuck".into();
-            o.error = Some(why.chars().take(300).collect());
-            true
-        };
         match self.screen_warned_at {
-            None if self.screen_warnings > 0 => stuck(
-                o,
-                format!("went back and forth between the same {screens} again after a warning: {steps}"),
-            ),
             None => {
-                self.screen_warnings += 1;
                 self.screen_warned_at = Some(len);
                 self.rec.event("screen_loop_warned", json!({ "screens": n }));
                 self.feedback.push(format!(
-                    "Your last {SCREEN_LOOP_TURNS} steps stayed on the same {screens} ({steps}), and nothing you did \
+                    "Your last {SCREEN_LOOP_TURNS} turns stayed on the same {screens} ({steps}), and nothing you did \
                      there got the task closer. Do one thing you have not tried yet. If what the task needs is not on \
                      these screens, finish now: write done and say what you found and could not do."
                 ));
                 false
             }
-            Some(at) if len - at >= SCREEN_LOOP_MORE => stuck(
-                o,
-                format!("went back and forth between the same {screens} after a warning: {steps}"),
-            ),
+            Some(at) if len - at >= SCREEN_LOOP_MORE => {
+                o.status = "stuck".into();
+                o.error = Some(
+                    format!("went back and forth between the same {screens} after a warning: {steps}")
+                        .chars()
+                        .take(300)
+                        .collect(),
+                );
+                true
+            }
             Some(_) => false,
         }
     }

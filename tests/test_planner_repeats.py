@@ -231,6 +231,7 @@ def test_back_and_forth_between_two_screens_ends_stuck_whatever_the_steps():
     page = _Table('#1 button "Navigate up" @39,112', '#2 text "Auto-rotate screen" @288,198')
     steps = [
         (display[0], ["press #8"]),
+        (page, []),  # a wait on the page: no progress either
         (page, ["press escape"]),
         (display[1], ["click 288 1192"]),
         (page, ["press escape", "wait 1000"]),
@@ -240,16 +241,16 @@ def test_back_and_forth_between_two_screens_ends_stuck_whatever_the_steps():
         (display[0], ["scroll 288 900 0 400"]),
         (display[0], ["press #8"]),
         (page, ["inspect 0 1000 576 280"]),
-        (page, ["press escape"]),
-        (display[0], ["press #8"]),
     ]
     result = RunResult("max_turns")
     for i, (table, acts) in enumerate(steps, 1):
         brain.table, brain._turn_actions, brain._repeat_blocked = table, list(acts), []
         stuck = brain._after_repeat(None, result)
         warned = any("stayed on the same 2 screens" in f for f in brain.feedback)
-        assert warned == (i >= 8), i
-        assert stuck == (i == 12), i
+        assert warned == (i >= 6), i
+        assert stuck == (i == 10), i
+        if stuck:
+            break
     assert result.status == "stuck" and "same 2 screens" in result.error
 
 

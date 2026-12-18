@@ -574,11 +574,11 @@ fn staying_on_the_same_screen_whatever_the_steps_ends_stuck() {
     ];
     let run = Setup::new("turn off auto-rotate", move |n, _| steps[n % steps.len()].into()).run();
     assert!(
-        run.user(8).contains("Your last 8 steps stayed on the same screen"),
+        run.user(6).contains("Your last 6 turns stayed on the same screen"),
         "{}",
-        run.user(8)
+        run.user(6)
     );
     let done = run.run_done();
     assert_eq!(done["status"], "stuck");
-    assert_eq!(done["turns"], 12);
+    assert_eq!(done["turns"], 10);
 }

@@ -301,6 +301,8 @@ class Brain:
         self._releasing = False  # letting go of a held mouse button as a run ends: the stop checks let it through
         self._moving_back = False  # the let-go move back is out and has not finished
         self.decider = decider
+        # The done check's own decider (config done_decider); None = `decider`.
+        self.done_decider = None
         self.ring = ring
         self.space = coordinate_space(provider, (config or BrainConfig()).coordinate_space)
         self.executor = executor
@@ -444,15 +446,16 @@ class Brain:
             return None
         return Mapping.for_frame(frame).to_shot(gx, gy)
 
-    async def _decide(self, questions, *, text: str, images=()) -> list | None:
-        if self.decider is None:
+    async def _decide(self, questions, *, text: str, images=(), decider=None) -> list | None:
+        decider = decider or self.decider
+        if decider is None:
             return None
         t0 = time.perf_counter()
         try:
             # asyncio.timeout, not wait_for: on Python 3.11 wait_for drops a
             # cancel that lands as the answer arrives (tests/test_no_wait_for.py).
             async with asyncio.timeout(8.0):
-                answers = await self.decider.decide(questions, text=text, images=list(images))
+                answers = await decider.decide(questions, text=text, images=list(images))
         except Exception as exc:
             self.print(f"decide {','.join(q.name for q in questions)} failed: {type(exc).__name__}: {str(exc)[:120]}")
             self._log("decision_error", questions=[q.name for q in questions], error=str(exc)[:300])
@@ -460,7 +463,7 @@ class Brain:
         ms = (time.perf_counter() - t0) * 1000
         self._log(
             "decision",
-            backend=getattr(self.decider, "name", ""),
+            backend=getattr(decider, "name", ""),
             ms=round(ms, 1),
             answers=[{k: v for k, v in a.__dict__.items() if v is not None} for a in answers],
         )
@@ -1906,6 +1909,24 @@ class Brain:
         frame = self.ring.newest()
         if frame is None:
             return None
+        if self.done_decider is not None:
+            # This turn's actions join the history only once the turn ends.
+            ran = ([a for turn in self._action_history for a in turn] + self._turn_actions)[-30:]
+            answers = await self._decide(
+                [dq.report_true()],
+                text=f"Task: {self.task}\nReport: {summary}\nActions it ran, in order: "
+                + ("; ".join(ran) or "none")
+                + await self._app_state(frame),
+                images=[frame],
+                decider=self.done_decider,
+            )
+            if answers and answers[0].probability is not None:
+                p = answers[0].probability
+                self._report_checked = True
+                self.print(f"report_true p={p:.2f} ({answers[0].backend}, {answers[0].latency_ms:.0f} ms)")
+                return p
+            # The checker failed: the screen-only check below still answers.
+        self._report_checked = False
         answers = await self._decide(
             [dq.step_done()],
             text=f"Task: {self.task}\nExpected effect: {summary}" + await self._app_state(frame),
@@ -2077,7 +2098,11 @@ class Brain:
                     if not self.cfg.dry_run and turn < self.cfg.max_turns:
                         self.print(f"not done yet: step_done p={p:.2f} < {self.cfg.done_threshold}, continuing")
                         self.feedback.append(
-                            f"Verifier thinks the task is not done yet (p={p:.2f}). Check the screen and continue."
+                            f"A check of your report against the screen and the actions you ran says it does not "
+                            f"match (p={p:.2f}). Look at the screen and your confirmed commands: finish what is "
+                            "missing, or correct the report (changed it now, or it was already so)."
+                            if getattr(self, "_report_checked", False)
+                            else f"Verifier thinks the task is not done yet (p={p:.2f}). Check the screen and continue."
                         )
                         self._done_summary = None
                         continue

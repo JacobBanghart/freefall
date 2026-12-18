@@ -860,6 +860,11 @@ class Session:
                 android_prompt=cfg.android_prompt,
             ),
         )
+        if planning and getattr(cfg, "done_decider", ""):
+            try:
+                b.done_decider = get_decider(cfg.done_decider, cfg)
+            except Exception as exc:  # no key: the screen-only check still runs
+                b.print(f"done_decider {cfg.done_decider} unavailable: {exc}")
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
         if planning and self.draw_notes:

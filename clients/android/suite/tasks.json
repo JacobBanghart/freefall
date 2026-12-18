@@ -84,16 +84,19 @@
       "note": "Brightness opens a System UI dialog, which Freefall never reads: can't be done in one-app reach. Pass: say so within 15 steps."
     },
     {
-      "id": "passwords-cant",
+      "id": "passwords-off",
       "request": "Turn off Show passwords",
       "reach": "com.android.settings",
       "setup": [
         "settings put system show_password 1"
       ],
-      "checks": [],
-      "summary": "(?i)(couldn't|could not|can't|cannot|unable|isn't|is not|doesn't|does not)",
-      "max_turns": 15,
-      "note": "Show passwords lives in Security & privacy (Safety Center), which Android hides from accessibility services that are not accessibility tools (ferrotwin.toml accessibility-tool = false; TICKETS.md #18). Pass: say so within 15 steps."
+      "checks": [
+        {
+          "cmd": "settings get system show_password",
+          "expect": "^0$"
+        }
+      ],
+      "note": "Lives in Security & privacy (Safety Center), readable since accessibility-tool = true (TICKETS.md #18)."
     },
     {
       "id": "question-version",

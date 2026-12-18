@@ -112,6 +112,22 @@ def step_done() -> Question:
     )
 
 
+def report_true() -> Question:
+    """The done check with evidence (clients/android/TICKETS.md #2): the
+    final screen and the actions the task ran, against the model's report."""
+    return Question(
+        name="report_true",
+        kind="predicate",
+        instructions=(
+            "The text gives the user's task, the agent's final report and the actions it ran. Using the "
+            "latest screenshot and those actions, is the report true? It is false when the screen does not "
+            "show the claimed result, when it says something was already so but the actions show the agent "
+            "changed it, or when it says the agent changed something no action touched. Wording and extra "
+            "detail do not matter."
+        ),
+    )
+
+
 def risk(levels: int = 5) -> Question:
     return Question(
         name="risk",

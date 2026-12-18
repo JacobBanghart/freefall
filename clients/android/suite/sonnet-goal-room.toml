@@ -8,3 +8,5 @@ max_seconds = 600
 android_prompt = "goal"
 max_tokens = 4000
 anthropic_effort = "medium"
+# The done check (#2): Haiku 5.5 judges the report against the final screen and the actions.
+done_decider = "structured:anthropic:claude-haiku-5-5"

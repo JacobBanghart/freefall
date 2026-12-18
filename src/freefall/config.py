@@ -78,6 +78,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "keys",
         "key_envs",
         "decider",
+        "done_decider",
         "risk_check",
         "risk_threshold",
         "risk_timeout_s",
@@ -179,6 +180,10 @@ DRIVE_MAX_TURNS = 10
 class Config:
     provider: str = "openrouter:google/gemini-3.1-flash-lite"
     decider: str = "openai:gpt-6-luna"
+    # The done check alone (TICKETS.md #2), e.g. "structured:anthropic:claude-haiku-5-5":
+    # it judges the final screen and the task's actions against the model's report.
+    # Empty: `decider` answers step_done from the screen alone.
+    done_decider: str = ""
     dry_run: bool = True
 
     # capture

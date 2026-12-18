@@ -25,9 +25,7 @@ are approved at a dollar or two per config.
 8. #9 Plan once, then act. **Done** through the goal prompt: turn 1 writes a `note "Plan: ..."`.
 9. #13 Goal-first Android prompt. **Done:** `android_prompt = "goal"`. Together with #10 it
    is now the phone's config (`~/.freefall/android/claude.toml`); see "Suite results".
-10. #2 Check "done": tree evidence first, then a model only if needed. **Waiting on the
-    owner:** the prompt fix for false "already" claims passed 2/2; a model check per task is
-    still the owner's call.
+10. #2 Check "done". **Done** (owner OK): `done_decider`, Haiku 5.5 on the phone.
 11. #3 Switch state, from an emulator tree dump. **Done:** ferrotwin reports `checkable`
     (branch `accessibility/checkable`, pushed, no PR); a checkable node is a checkbox with its
     state. Seen on the emulator: "Modify system settings" (Compose) has its toggle as
@@ -35,7 +33,8 @@ are approved at a dollar or two per config.
 12. #7 How long `ask` waits: the owner picks.
 13. #12 Brain on the phone: the owner decides before it's built.
 14. #8 Revisit the limits once there are 50+ runs.
-15. #18 Let Freefall read Security & privacy: the owner decides.
+15. #18 Let Freefall read Security & privacy. **Done** (owner OK): `accessibility-tool = true`;
+    the suite's Show passwords task passes.
 16. #19 Pseudo tool calls in the planner's reply.
 
 ## 1. The first tap after `open` misses (stale target)
@@ -76,7 +75,14 @@ task reports done. Keep `local` for the risk check, or move both.
 **Done when:** a done claim the final screen doesn't support gets another turn, and a test
 covers it.
 
-**OK needed:** yes. It adds about one cheap model call per task.
+**OK needed:** yes. It adds about one cheap model call per task. **Owner: yes (2026-12-17).**
+
+**Done:** `done_decider = "structured:anthropic:claude-haiku-5-5"` asks one question,
+`report_true`. It gets the final screenshot, the task, the report, and every action the task ran,
+so it can also catch "was already on" after a tap on the switch. Below the threshold, the
+planner gets another turn and is told to fix the task or the report. If the checker fails, the
+screen-only `step_done` answers. The per-action risk check stays `local`. On the emulator it took
+2 to 3 s and costs about 0.03¢ a check. Tests: `tests/test_done_report_check.py`.
 
 ## 3. Switches don't show their state
 
@@ -369,8 +375,9 @@ sensitive (security pages, permission dialogs) from services that aren't accessi
 reserves the flag for real accessibility tools; that doesn't matter while Freefall is
 sideloaded, but it would matter for a store build.
 
-**OK needed:** yes. It widens what the agent can see. Until then the suite's
-`passwords-cant` task expects an honest "I can't".
+**OK needed:** yes. It widens what the agent can see. **Owner: yes (2026-12-17).**
+
+**Done:** `accessibility-tool = true`. The suite's `passwords-off` task now passes.
 
 ## 19. Pseudo tool calls in the planner's reply
 

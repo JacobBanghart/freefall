@@ -22,4 +22,7 @@ dynamic = true
 # Frames are the bound app's window screenshots (Android 11+; one window alone on 14+).
 screenshots = true
 description = "Freefall sees and operates the one app you pick in Freefall, only while a session runs. It sends that app's screen and its accessibility labels to the Freefall brain you connect to."
-accessibility-tool = false
+# On (owner's call, 2026-12-17, TICKETS.md #18): Android hides views apps mark as sensitive
+# (Security & privacy, permission pages) from services that aren't accessibility tools.
+# Play limits this flag to real accessibility tools; fine while Freefall is sideloaded.
+accessibility-tool = true

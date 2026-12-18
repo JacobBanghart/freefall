@@ -236,6 +236,8 @@ fn run(
     let mut live_on = false;
     // An open confirmation: until when it waits for the user (then it is denied).
     let mut asking: Option<Instant> = None;
+    // It was asked on the card over the work app: Freefall never came forward.
+    let mut on_card = false;
     // Live's voice, opened with the first reply; samples played at the last
     // check, to log each reply's length once it has played.
     let mut player: Option<Player> = None;
@@ -266,7 +268,7 @@ fn run(
                 asking = None;
                 crate::show_confirm("");
                 say(ui, format!("confirm answered {approved}"));
-                if approved {
+                if approved && !on_card {
                     come_back(&shared);
                 }
                 c.answer_confirm(approved)?;
@@ -362,11 +364,16 @@ fn run(
                     c.answer_confirm(approved)?;
                 }
                 BrainEvent::ConfirmRequest(r) if !c.stopped() => {
-                    // The bound app is in front: Freefall comes forward to ask.
                     while confirms.try_recv().is_ok() {} // answers to nothing
                     say(ui, format!("confirm? {}", r.summary));
                     crate::show_confirm(&r.summary);
-                    if let Err(e) = ferrotwin_apps::launch(APP_ID) {
+                    // Typed, it asks on a card over the app at work, so the
+                    // user never leaves it (owner's call, TICKETS.md #7). Live
+                    // asks by voice, and Freefall comes forward to show it too.
+                    on_card = !live_on;
+                    if on_card {
+                        crate::show_card(&r.summary);
+                    } else if let Err(e) = ferrotwin_apps::launch(APP_ID) {
                         say(ui, format!("could not come forward to ask: {e:?}"));
                     }
                     asking = Some(Instant::now() + Duration::from_secs_f64(r.countdown_s.clamp(1.0, 120.0)));

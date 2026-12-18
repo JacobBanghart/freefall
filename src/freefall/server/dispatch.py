@@ -106,6 +106,7 @@ class WireGate(SafetyGate):
             confirmations=getattr(session, "confirmations", True),
             platform=getattr(session, "platform", None),
             fast_path=cfg.risk_fast_path,
+            policy=getattr(cfg, "confirm_policy", "risk"),
         )
 
         self.held = session.held

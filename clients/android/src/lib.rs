@@ -54,6 +54,14 @@ pub fn start() {
     });
     // The accessibility button (on top of every app) stops a session; with
     // none running it opens Freefall.
+    // An answer on the confirmation card over the work app.
+    ferrotwin_accessibility::on_card(|approved| {
+        log::info!("freefall: card answered {approved}");
+        if let Some(s) = SESSION.lock().unwrap().as_ref() {
+            let _ = s.confirms.send(approved);
+        }
+        HomeModel::shared().update(|h| h.has_confirm = false);
+    });
     ferrotwin_accessibility::on_button(|| {
         if backends::agent_just_touched() {
             // The model's own tap landed on the button: not the user's Stop.
@@ -111,8 +119,28 @@ fn save_choices(brain: &str, package: &str, reach: u32, mode: Mode) {
     }
 }
 
-/// Shows (or with "" clears) a confirmation the session waits on.
+/// The card over the work app (ferrotwin's accessibility overlay) for a
+/// confirmation: an action reads as a request, the model's `ask` is already
+/// a question. Cleared with the in-app one by `show_confirm("")`.
+pub(crate) fn show_card(summary: &str) {
+    let text = if summary.trim_end().ends_with('?') {
+        summary.to_string()
+    } else {
+        format!("Freefall wants to {summary}. OK?")
+    };
+    ferrotwin_accessibility::card(Some(ferrotwin_accessibility::A11yCard {
+        text,
+        yes: "Approve".into(),
+        no: "Deny".into(),
+    }));
+}
+
+/// Shows (or with "" clears) a confirmation the session waits on. Clearing
+/// it takes the card away too.
 pub(crate) fn show_confirm(summary: &str) {
+    if summary.is_empty() {
+        ferrotwin_accessibility::card(None);
+    }
     let summary = summary.to_string();
     HomeModel::shared().update(move |h| {
         h.has_confirm = !summary.is_empty();
@@ -131,6 +159,7 @@ fn send(cmd: Cmd) -> bool {
 /// Stop from anywhere: the session stops for good and the microphone ends.
 fn stop_session() {
     stop_mic();
+    ferrotwin_accessibility::card(None);
     if let Some(s) = SESSION.lock().unwrap().as_ref() {
         let _ = s.confirms.send(false);
         let _ = s.cmds.send(Cmd::Stop);
@@ -460,6 +489,7 @@ ferrotwin::screen! {
 
         fn disconnect(&mut self) {
             stop_mic();
+            ferrotwin_accessibility::card(None);
             if let Some(s) = SESSION.lock().unwrap().take() {
                 let _ = s.confirms.send(false);
                 let _ = s.cmds.send(Cmd::Quit);
@@ -667,6 +697,7 @@ impl Home {
     }
 
     fn answer(&mut self, approved: bool) {
+        ferrotwin_accessibility::card(None);
         if let Some(s) = SESSION.lock().unwrap().as_ref() {
             let _ = s.confirms.send(approved);
         }

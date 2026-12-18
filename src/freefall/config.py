@@ -83,6 +83,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "risk_threshold",
         "risk_timeout_s",
         "risk_fast_path",
+        "confirm_policy",
         "confirmations",
         "pointer",
         "dexter_url",
@@ -216,6 +217,10 @@ class Config:
     # skips the decider call; pixel lines never do (docs/safety.md layer 4).
     # False: every mutating command waits for the decider.
     risk_fast_path: bool = True
+    # "risk" (default): every mutating line gets a risk score. "irreversible":
+    # typing one line, and Return or Space on an ordinary target, never ask;
+    # sends, purchases, deletes and sign-ins still do (TICKETS.md #7).
+    confirm_policy: str = "risk"
     # Ask before irreversible, high-risk actions (send, delete, pay,
     # credentials). False: never ask; deny rules still apply. A client can
     # turn it off per session (session.create `confirmations: false`).

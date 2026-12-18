@@ -30,7 +30,8 @@ are approved at a dollar or two per config.
     (branch `accessibility/checkable`, pushed, no PR); a checkable node is a checkbox with its
     state. Seen on the emulator: "Modify system settings" (Compose) has its toggle as
     `android.view.View`, checkable.
-12. #7 How long `ask` waits: the owner picks.
+12. #7 Approvals. **Done** (owner's picks): typed approvals show on a card over the app at
+    work; only irreversible actions ask; the wait stays 60 s.
 13. #12 Brain on the phone: the owner decides before it's built.
 14. #8 Revisit the limits once there are 50+ runs.
 15. #18 Let Freefall read Security & privacy. **Done** (owner OK): `accessibility-tool = true`;
@@ -166,6 +167,20 @@ risk confirms.
 **Done when:** an `ask` left for 5 minutes is still waiting and works when approved.
 
 **OK needed:** the owner should pick the wait: a fixed length, or forever.
+
+**Owner (2026-12-17):** keep 60 s. The real problem was elsewhere: approvals are annoying when
+typing (fine by voice), because Freefall jumped to the front for each one. The owner chose:
+- **A card over the app.** ferrotwin's `card()` (an accessibility overlay, commit 1a9ed46 on
+  `accessibility/checkable`) shows Approve and Deny at the bottom of the screen over the app at
+  work. Typed tasks ask there and never leave the app; Live still comes forward and asks by
+  voice. Checked on the emulator: the card showed over Settings, Settings kept focus, and with no
+  answer it went away after 60 s as a no.
+- **Only irreversible actions ask.** `confirm_policy = "irreversible"`: typing one line, and
+  Return or Space on an ordinary named target, never ask. Taps, clicks and targets named send,
+  pay, buy, delete or sign in are checked as before. Return with unknown focus asks only when
+  the task itself says send, pay or delete. Before this, "Turn off Show passwords" asked for
+  the search typing, the Enter and the tap, because the offline check read "passwords" in the
+  task. Tests: `tests/test_gate_irreversible_policy.py`.
 
 ## 8. Not enough runs to pick the limits
 

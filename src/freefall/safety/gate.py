@@ -539,8 +539,14 @@ class SafetyGate:
         confirmations: bool = True,
         platform: str | None = None,
         fast_path: bool = True,
+        policy: str = "risk",
     ):
         self.fast_path = fast_path
+        # "risk": every mutating line is scored. "irreversible" (config
+        # confirm_policy): typing one line and Return or Space into a known,
+        # ordinary target never ask; presses, clicks and named targets are
+        # checked as before (clients/android/TICKETS.md #7).
+        self.policy = policy
         # The client's OS (session.create); None: the brain's own OS.
         self.platform = resolve_platform(platform)
         self.decider = decider
@@ -770,6 +776,34 @@ class SafetyGate:
             score = max(score, decided)
         return score, ms, backend
 
+    def irreversible_only(
+        self, cmd: Command, context: str, under: str, targets: Sequence[dict], held: Iterable[str]
+    ) -> Verdict | None:
+        """The "irreversible" policy's verdict for typing and for Return or
+        Space, or None: the normal check decides. One typed line can't send,
+        buy or delete (Return, a send shortcut or a button does, each checked
+        on its own). Return or Space asks only on a target whose name says
+        send, pay, delete or sign in, or, when nothing says what has focus,
+        in a task that does."""
+        if self.held_keys(held) or self.mouse_held(held):
+            return None  # a held key turns typing and presses into chords
+        if cmd.verb in TEXT_VERBS:
+            if not plain_line(cmd.args["text"]):
+                return None
+            return Verdict("allow", "one typed line (policy: irreversible only)", None, 0.0, "policy")
+        if not is_focus_key(cmd):
+            return None
+        floor = self.floor(cmd, under, targets)
+        if floor:
+            return Verdict("confirm", floor, None, 0.0, "policy")
+        if not (command_element(cmd) or targets or under) and risky(context):
+            return Verdict(
+                "confirm", "the focused element is unknown in a task that sends, pays or deletes", None, 0.0, "policy"
+            )
+        return Verdict(
+            "allow", "Return or Space on an ordinary target (policy: irreversible only)", None, 0.0, "policy"
+        )
+
     async def assess(
         self,
         cmd: Command,
@@ -794,6 +828,9 @@ class SafetyGate:
         v = self.rule_check(cmd, held)
         if v is not None and v.action == "deny":
             return v
+        if v is None and self.policy == "irreversible" and self.needs_risk_check(cmd, held):
+            if (why := self.irreversible_only(cmd, context, under, targets, held)) is not None:
+                return why
         if v is None and self.needs_risk_check(cmd, held):
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:

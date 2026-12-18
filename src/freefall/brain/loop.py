@@ -69,6 +69,15 @@ CYCLE_ROUNDS = 3
 # A loop with noise in it (a refused line, a scroll, a double press) breaks
 # the cycle and starts it again: the third warning in one task ends it.
 CYCLE_MAX_WARNINGS = 3
+# Back-and-forth between the same screens, whatever the steps: the last
+# SCREEN_LOOP_TURNS acting turns acted on at most SCREEN_LOOP_SCREENS screens
+# (by element table, positions left out) get a warning, SCREEN_LOOP_MORE more
+# such turns end the task as stuck, and so does a second loop in one task. On a
+# page with no switch the model went back and forth for 30 to 60 turns, with a
+# different stray step each round, so the action cycle guard kept starting over.
+SCREEN_LOOP_TURNS = 8
+SCREEN_LOOP_SCREENS = 2
+SCREEN_LOOP_MORE = 4
 # Done claims the report check (done_decider) may send back in one task; the
 # next ends it as unverified with the claim: a multi-step report looped 60 turns.
 MAX_DONE_DOUBTS = 2
@@ -85,6 +94,12 @@ CLOSING_REPORT_PROMPT = (
     'and why, from what you saw on screen and the steps you ran. Start with "I couldn\'t". No commands, '
     "no markup, no apology."
 )
+
+
+def screen_key(lines: list[str]) -> str:
+    """A screen for the screen loop guard: its element table without the
+    positions, which shift while a page slides."""
+    return "\n".join(re.sub(r" @-?\d+,-?\d+$", "", line) for line in lines)
 
 
 def _redact_typed(line: str) -> str:
@@ -404,6 +419,11 @@ class Brain:
         self._action_history: list[tuple[str, ...]] = []
         self._cycle_warned_at: int | None = None
         self._cycle_warnings = 0
+        # The screen each acting turn acted on (its element table without
+        # positions), for the screen loop guard.
+        self._screen_history: list[str] = []
+        self._screen_warned_at: int | None = None
+        self._screen_warnings = 0
         self._done_doubted = 0  # done claims the report check sent back this task
         self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
         # Areas (changed_rect) that changed on their own during this task, not
@@ -1681,7 +1701,11 @@ class Brain:
         moves = tuple(a for a in acts if a.split(" ", 1)[0].lower() != "wait")
         if moves:
             self._action_history.append(moves)
+            if self.table:
+                self._screen_history.append(screen_key(self.table.lines(self.space)))
         if self._after_cycle(result):
+            return True
+        if moves and self._cycle_warned_at is None and self._after_screen_loop(result):
             return True
         if len(self._repeat_blocked) == len(acts):
             result.status = "stuck"
@@ -1735,6 +1759,38 @@ class Brain:
         if len(self._action_history) - self._cycle_warned_at >= 2 * p:
             result.status = "stuck"
             result.error = f"went round the same {p} steps again after a warning: {' / '.join(shown)}"[:300]
+            return True
+        return False
+
+    def _after_screen_loop(self, result: RunResult) -> bool:
+        """Warn when the last acting turns went between the same one or two
+        screens; True (stuck) SCREEN_LOOP_MORE such turns after the warning,
+        or on a second loop in the task."""
+        h = self._screen_history
+        recent = h[-SCREEN_LOOP_TURNS:]
+        n = len(set(recent))
+        if len(recent) < SCREEN_LOOP_TURNS or n > SCREEN_LOOP_SCREENS:
+            self._screen_warned_at = None
+            return False
+        steps = " / ".join(" then ".join(_redact_typed(x) for x in a) for a in self._action_history[-4:])
+        screens = "screen" if n == 1 else f"{n} screens"
+        if self._screen_warned_at is None and self._screen_warnings:
+            result.status = "stuck"
+            result.error = f"went back and forth between the same {screens} again after a warning: {steps}"[:300]
+            return True
+        if self._screen_warned_at is None:
+            self._screen_warnings += 1
+            self._screen_warned_at = len(h)
+            self._log("screen_loop_warned", screens=n)
+            self.feedback.append(
+                f"Your last {SCREEN_LOOP_TURNS} steps stayed on the same {screens} ({steps}), and nothing you "
+                "did there got the task closer. Do one thing you have not tried yet. If what the task needs is "
+                "not on these screens, finish now: write done and say what you found and could not do."
+            )
+            return False
+        if len(h) - self._screen_warned_at >= SCREEN_LOOP_MORE:
+            result.status = "stuck"
+            result.error = f"went back and forth between the same {screens} after a warning: {steps}"[:300]
             return True
         return False
 

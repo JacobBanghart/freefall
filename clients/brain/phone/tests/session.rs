@@ -560,3 +560,25 @@ fn a_text_tool_call_runs_as_its_command_line() {
     assert_eq!(run.commands()[0], "press #1");
     assert!(!run.user(1).contains("no tools here"), "{}", run.user(1));
 }
+
+#[test]
+fn staying_on_the_same_screen_whatever_the_steps_ends_stuck() {
+    // Five different steps round and round: no cycle of 2 or 3 for the
+    // action guard, but every one acts on the same screen.
+    let steps = [
+        "press #1",
+        "press #2",
+        "click 120 140",
+        "scroll 200 400 0 100",
+        "click 130 150",
+    ];
+    let run = Setup::new("turn off auto-rotate", move |n, _| steps[n % steps.len()].into()).run();
+    assert!(
+        run.user(8).contains("Your last 8 steps stayed on the same screen"),
+        "{}",
+        run.user(8)
+    );
+    let done = run.run_done();
+    assert_eq!(done["status"], "stuck");
+    assert_eq!(done["turns"], 12);
+}

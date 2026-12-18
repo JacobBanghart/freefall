@@ -207,3 +207,58 @@ def test_a_stuck_run_ends_with_a_closing_report():
     assert provider.calls[-1]["messages"][0].content.startswith("You were operating")
     assert result.summary == "press enter" or result.summary  # the fake replays its last script
     assert result.summary in failure_message(result)
+
+
+class _Table:
+    """An element table as _after_repeat reads it."""
+
+    def __init__(self, *lines):
+        self._lines = list(lines)
+
+    def lines(self, space="pixels"):
+        return self._lines
+
+
+def test_back_and_forth_between_two_screens_ends_stuck_whatever_the_steps():
+    """On a page with no switch the model went back and forth for 30 to 60
+    turns with a different stray step each round; the action cycle guard
+    kept starting over. The screens it acted on tell."""
+    from freefall.brain.loop import RunResult
+
+    brain, _, _, _ = _live(['done "x"\n'])
+    display = [_Table('#1 button "Navigate up" @39,112', '#8 button "Auto-rotate screen" @288,1192')]
+    display.append(_Table('#1 button "Navigate up" @26,112', '#8 button "Auto-rotate screen" @275,1192'))  # mid-slide
+    page = _Table('#1 button "Navigate up" @39,112', '#2 text "Auto-rotate screen" @288,198')
+    steps = [
+        (display[0], ["press #8"]),
+        (page, ["press escape"]),
+        (display[1], ["click 288 1192"]),
+        (page, ["press escape", "wait 1000"]),
+        (display[0], ["press #8"]),
+        (display[0], ["press #8"]),
+        (page, ["press escape"]),
+        (display[0], ["scroll 288 900 0 400"]),
+        (display[0], ["press #8"]),
+        (page, ["inspect 0 1000 576 280"]),
+        (page, ["press escape"]),
+        (display[0], ["press #8"]),
+    ]
+    result = RunResult("max_turns")
+    for i, (table, acts) in enumerate(steps, 1):
+        brain.table, brain._turn_actions, brain._repeat_blocked = table, list(acts), []
+        stuck = brain._after_repeat(None, result)
+        warned = any("stayed on the same 2 screens" in f for f in brain.feedback)
+        assert warned == (i >= 8), i
+        assert stuck == (i == 12), i
+    assert result.status == "stuck" and "same 2 screens" in result.error
+
+
+def test_new_screens_are_progress():
+    from freefall.brain.loop import RunResult
+
+    brain, _, _, _ = _live(['done "x"\n'])
+    result = RunResult("max_turns")
+    for i in range(12):
+        brain.table, brain._turn_actions, brain._repeat_blocked = _Table(f'#1 switch "Row {i}" @1,1'), ["press #1"], []
+        assert not brain._after_repeat(None, result)
+    assert not any("stayed on the same" in f for f in brain.feedback)

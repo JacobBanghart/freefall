@@ -46,6 +46,12 @@ const TEXT_ROLES: &[&str] = &[
 const CYCLE_PERIODS: [usize; 2] = [2, 3];
 const CYCLE_ROUNDS: usize = 3;
 const CYCLE_MAX_WARNINGS: u32 = 3;
+/// The screen loop guard (`SCREEN_LOOP_*` in loop.py): the last 8 acting
+/// turns on at most 2 screens warn, 4 more end the task as stuck, and so does
+/// a second loop in one task.
+const SCREEN_LOOP_TURNS: usize = 8;
+const SCREEN_LOOP_SCREENS: usize = 2;
+const SCREEN_LOOP_MORE: usize = 4;
 /// Refusals in a row the planner may work around before the task stops.
 const MAX_RECOVERIES: u32 = 2;
 /// Done claims the done check may send back in one task; the next one ends the
@@ -102,6 +108,27 @@ enum Flow {
     EndTurn,
     /// The task stops (the user's Stop, or refusals in a row); the reason.
     Stop(String),
+}
+
+/// `screen_key`: a screen for the screen loop guard, its element table
+/// without the positions, which shift while a page slides.
+fn screen_key(lines: &[String]) -> String {
+    lines
+        .iter()
+        .map(|l| match l.rsplit_once(" @") {
+            Some((head, pos))
+                if pos.split_once(',').is_some_and(|(x, y)| {
+                    [x, y]
+                        .iter()
+                        .all(|v| !v.is_empty() && v.trim_start_matches('-').chars().all(|c| c.is_ascii_digit()))
+                }) =>
+            {
+                head
+            }
+            _ => l.as_str(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn redact_typed(line: &str) -> String {
@@ -213,6 +240,12 @@ pub struct Task<'a, T: Transport, L: Llm> {
     history: Vec<Vec<String>>,
     cycle_warned_at: Option<usize>,
     cycle_warnings: u32,
+    /// The screen each acting turn acted on (`screen_key` of its table), and
+    /// this turn's.
+    screens: Vec<String>,
+    turn_screen: Option<String>,
+    screen_warned_at: Option<usize>,
+    screen_warnings: u32,
     recoveries: u32,
     /// The last line that changed something and ran: (line, client time it
     /// ran, the frame change count before it).
@@ -253,6 +286,10 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             history: Vec::new(),
             cycle_warned_at: None,
             cycle_warnings: 0,
+            screens: Vec::new(),
+            turn_screen: None,
+            screen_warned_at: None,
+            screen_warnings: 0,
             recoveries: 0,
             last_action: None,
             opened: false,
@@ -424,6 +461,7 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             w.table.as_ref().is_some_and(|t| t.frame_seq >= seq)
         });
         let table: Option<Table> = self.w.table.clone().filter(|t| t.fits(frame.width, frame.height));
+        self.turn_screen = table.as_ref().map(|t| screen_key(&t.lines()));
         let mut hints = Vec::new();
         if let Some(front) = self.w.front.clone() {
             hints.push(context::state_hint(&front));
@@ -885,10 +923,17 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             .filter(|a| !lower(a.split(' ').next().unwrap_or("")).eq("wait"))
             .cloned()
             .collect();
-        if !moves.is_empty() {
+        let acted = !moves.is_empty();
+        if acted {
             self.history.push(moves);
+            if let Some(key) = self.turn_screen.clone() {
+                self.screens.push(key);
+            }
         }
         if self.after_cycle(o) {
+            return true;
+        }
+        if acted && self.cycle_warned_at.is_none() && self.after_screen_loop(o) {
             return true;
         }
         if self.repeat_blocked.len() == acts.len() {
@@ -927,6 +972,57 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             }
         }
         0
+    }
+
+    /// `_after_screen_loop`: warn when the last acting turns went between the
+    /// same one or two screens; true (stuck) SCREEN_LOOP_MORE such turns after
+    /// the warning, or on a second loop in the task.
+    fn after_screen_loop(&mut self, o: &mut Outcome) -> bool {
+        let h = &self.screens;
+        let recent = &h[h.len().saturating_sub(SCREEN_LOOP_TURNS)..];
+        let n = recent.iter().collect::<BTreeSet<_>>().len();
+        if recent.len() < SCREEN_LOOP_TURNS || n > SCREEN_LOOP_SCREENS {
+            self.screen_warned_at = None;
+            return false;
+        }
+        let len = h.len();
+        let steps = self.history[self.history.len().saturating_sub(4)..]
+            .iter()
+            .map(|a| a.iter().map(|x| redact_typed(x)).collect::<Vec<_>>().join(" then "))
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let screens = if n == 1 {
+            "screen".to_string()
+        } else {
+            format!("{n} screens")
+        };
+        let stuck = |o: &mut Outcome, why: String| {
+            o.status = "stuck".into();
+            o.error = Some(why.chars().take(300).collect());
+            true
+        };
+        match self.screen_warned_at {
+            None if self.screen_warnings > 0 => stuck(
+                o,
+                format!("went back and forth between the same {screens} again after a warning: {steps}"),
+            ),
+            None => {
+                self.screen_warnings += 1;
+                self.screen_warned_at = Some(len);
+                self.rec.event("screen_loop_warned", json!({ "screens": n }));
+                self.feedback.push(format!(
+                    "Your last {SCREEN_LOOP_TURNS} steps stayed on the same {screens} ({steps}), and nothing you did \
+                     there got the task closer. Do one thing you have not tried yet. If what the task needs is not on \
+                     these screens, finish now: write done and say what you found and could not do."
+                ));
+                false
+            }
+            Some(at) if len - at >= SCREEN_LOOP_MORE => stuck(
+                o,
+                format!("went back and forth between the same {screens} after a warning: {steps}"),
+            ),
+            Some(_) => false,
+        }
     }
 
     fn after_cycle(&mut self, o: &mut Outcome) -> bool {

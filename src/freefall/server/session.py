@@ -192,6 +192,9 @@ def failure_message(result) -> str:
         text = "Task stopped" + (f": {result.summary}" if result.summary and result.summary != "stopped" else "")
     else:
         text = "Task ended without verification" + (f": {reason}" if reason else "")
+    if getattr(result, "closing_report", False) and result.summary:
+        # The model's closing report: what it found and could not do.
+        return f"{text} {' '.join(redact(result.summary).split())}"[:500]
     return text[:300]
 
 

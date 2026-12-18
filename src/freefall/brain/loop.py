@@ -71,6 +71,17 @@ CYCLE_MAX_WARNINGS = 3
 # Done claims the report check (done_decider) may send back in one task; the
 # next ends it as unverified with the claim: a multi-step report looped 60 turns.
 MAX_DONE_DOUBTS = 2
+# A task that ends stuck or out of steps or time gets one more model call, with
+# no actions, for a plain report: what it found and could not do. The stop
+# message alone ("the same actions kept repeating") told the user nothing.
+CLOSING_REPORT_STATUSES = ("stuck", "max_turns", "timeout")
+CLOSING_REPORT_TIMEOUT_S = 15.0
+CLOSING_REPORT_PROMPT = (
+    "You were operating the user's device to do a task, and the task has ended without finishing. "
+    "You can no longer act. Write one or two short, plain sentences to the user: what you could not do "
+    'and why, from what you saw on screen and the steps you ran. Start with "I couldn\'t". No commands, '
+    "no markup, no apology."
+)
 
 
 def _redact_typed(line: str) -> str:
@@ -218,6 +229,7 @@ class RunResult:
     # call itself failed (bad key, rate limit, network, a reply that could not
     # be read); "" for any other failure.
     failed_model: str = ""
+    closing_report: bool = False  # summary is the closing report of a run that did not finish
 
 
 class Printer:
@@ -370,6 +382,7 @@ class Brain:
         self.turns_run = 0  # turns started so far (a run cut by the session's timeout logs it)
         self.prompt_id = ""  # short hash of the last system prompt: which prompt a run used
         # Tokens this run, summed over its turns (run_done; runs-stats prices them).
+        self._interrupt_reason = ""
         self.usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "cut_off": 0, "pseudo_tool": 0}
         self._opened: str | None = None  # name of the last `open "..."` that ran
         self._open_settle = False  # an open ran this turn: wait for its window to settle
@@ -429,6 +442,8 @@ class Brain:
             return
         if reason.startswith("user"):
             self.takeovers += 1
+        if not self.interrupted.is_set() or reason.startswith("user"):
+            self._interrupt_reason = reason
         self.interrupted.set()
         self._log("interrupt", reason=reason)
 
@@ -1602,13 +1617,15 @@ class Brain:
                 self.usage[key] += getattr(pt, attr, None) or 0
             if getattr(pt, "stop_reason", None) == "max_tokens":
                 self.usage["cut_off"] += 1  # the reply hit the token cap: commands may be missing
-        if pt is not None and getattr(pt, "stop_reason", None) == "stop_sequence":
-            # It began a tool call written as text (TICKETS.md #19): the
-            # provider stopped the reply there.
+        pseudo = pt is not None and getattr(pt, "stop_reason", None) == "stop_sequence"
+        if pseudo:
+            # It wrote a tool call as text (TICKETS.md #19): the provider
+            # stopped the reply at its end and the parser read it as a line.
             self.usage["pseudo_tool"] += 1
+        if pseudo and n_cmds == 0:
             self.feedback.append(
-                "Your last reply stopped at an <invoke> block. You have no tools here: write each command "
-                "as a plain line, for example press #4 or scroll 288 900 0 600."
+                "Your last reply had an <invoke> block I could not read as a command. You have no tools here: "
+                "write each command as a plain line, for example press #4 or scroll 288 900 0 600."
             )
         elif n_cmds == 0:
             self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
@@ -1649,7 +1666,10 @@ class Brain:
         else:
             self._repeat_streak = 0
         self._prev_actions = list(acts)
-        self._action_history.append(tuple(acts))
+        # A wait between the same two steps does not make it a new step.
+        moves = tuple(a for a in acts if a.split(" ", 1)[0].lower() != "wait")
+        if moves:
+            self._action_history.append(moves)
         if self._after_cycle(result):
             return True
         if len(self._repeat_blocked) == len(acts):
@@ -1706,6 +1726,44 @@ class Brain:
             result.error = f"went round the same {p} steps again after a warning: {' / '.join(shown)}"[:300]
             return True
         return False
+
+    async def _closing_report(self, result: RunResult) -> str:
+        """One model call with no actions: a sentence or two for the user on
+        what could not be done. Empty when it fails or says nothing."""
+        frame = self.ring.newest()
+        steps = "; ".join(_redact_typed(c) for c in self.confirmed[-30:]) or "none"
+        why = {
+            "stuck": "it kept repeating the same steps without progress",
+            "max_turns": "it used its step limit",
+            "timeout": "it used its time limit",
+        }[result.status]
+        text = f"Task: {self.task}\nIt ended because {why}.\nSteps you ran, oldest first: {steps}\n"
+        if frame is not None:
+            text += "The image is the last screen."
+        messages = [Message("system", CLOSING_REPORT_PROMPT), Message("user", text)]
+        parts: list[str] = []
+
+        async def ask() -> None:
+            async for chunk in self.provider.stream(messages, images=[frame] if frame else [], max_tokens=300):
+                parts.append(chunk)
+
+        try:
+            async with asyncio.timeout(CLOSING_REPORT_TIMEOUT_S):
+                await ask()
+        except Exception as exc:
+            self._log("closing_report", error=error_text(exc, limit=200))
+            return ""
+        pt = getattr(self.provider, "timing", None)
+        if pt is not None:
+            for key, attr in (
+                ("input", "input_tokens"),
+                ("output", "output_tokens"),
+                ("cache_read", "cache_read_tokens"),
+            ):
+                self.usage[key] += getattr(pt, attr, None) or 0
+        report = " ".join("".join(parts).split())[:400]
+        self._log("closing_report", report=report)
+        return report
 
     async def _replan_watch(self, request_t: float) -> None:
         """Mid-stream stale-plan detection: an unexpected screen change (not
@@ -1996,7 +2054,12 @@ class Brain:
                 while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped:
                     await asyncio.sleep(0.1)
                 self.interrupted.clear()
-                self.feedback.append("The user interrupted; re-check the screen before acting.")
+                if self._interrupt_reason.startswith("user"):
+                    self.feedback.append("The user interrupted; re-check the screen before acting.")
+                elif self._interrupt_reason == "needs_replan":
+                    self.feedback.append("The screen changed while you were planning; re-check it before acting.")
+                # A rejected command has its own feedback line, and its
+                # lines after it did not run: that says enough.
             turn += 1
             self.turns_run = turn
             early = None
@@ -2147,6 +2210,9 @@ class Brain:
         released = self.executor.release_all()
         if released:
             self.print(f"released held input: {' '.join(e.describe() for e in released)}")
+        if result.status in CLOSING_REPORT_STATUSES and not result.summary and not self.killswitch.stopped:
+            result.summary = await self._closing_report(result)
+            result.closing_report = bool(result.summary)
         result.timings = self.timings
         for t in self.timings:
             self._log("timing", **t.to_dict())

@@ -90,3 +90,27 @@ def test_code_fences_and_flush():
     out = parse_all(text)
     assert [c.verb for c in out] == ["click", "press", "done"]
     assert [c.index for c in out] == [0, 1, 2]
+
+
+def test_a_text_tool_call_reads_as_the_command_line_it_spells():
+    """Sonnet 5.5 sometimes writes `<invoke>` blocks in place of command lines
+    (clients/android/TICKETS.md #19)."""
+    from freefall.commands import LineParser
+
+    def run(text):
+        p = LineParser(width=576, height=1280)
+        return [c.raw for c in p.feed(text) + p.flush()]
+
+    assert run(
+        'Tap it.\n<invoke name="click">\n<parameter name="x">288</parameter>\n<parameter name="y">1192</parameter>\n'
+    ) == ["click 288 1192"]
+    assert run('<invoke name="ask">\n<parameter name="question">Turn off auto-rotate?</parameter>\n') == [
+        'ask "Turn off auto-rotate?"'
+    ]
+    assert run('<invoke name="open"><parameter name="app">Google Play Store</parameter></invoke>') == [
+        'open "Google Play Store"'
+    ]
+    assert run('<parameter name="press">enter</parameter>\n</invoke>') == ["press enter"]
+    # Plain lines inside a block run as they are; the block adds nothing.
+    assert run("<invoke>\npress enter\n</invoke>\nscroll 288 900 0 600") == ["press enter", "scroll 288 900 0 600"]
+    assert run('<invoke name="scroll">\n</invoke>') == []

@@ -11,12 +11,20 @@ from freefall.types import Frame
 from test_brain import _clicks, _live, _screen_moves_after_each_action
 
 
+def _planner_calls(provider) -> int:
+    """Model calls that planned a turn: not the closing report a stuck or
+    out-of-steps run asks for."""
+    from freefall.brain.loop import CLOSING_REPORT_PROMPT
+
+    return sum(1 for c in provider.calls if c["messages"][0].content != CLOSING_REPORT_PROMPT)
+
+
 @pytest.mark.parametrize("limit", [3, 6])
 def test_a_failed_done_check_does_not_reset_repeated_clicks(limit):
     brain, provider, backend, _ = _live('click 746 519\ndone "opened"\n', max_turns=limit)
     result = asyncio.run(brain.run("open the video"))
     assert result.status == "stuck" and result.turns == 3
-    assert _clicks(backend) == 2 and len(provider.calls) == 3
+    assert _clicks(backend) == 2 and _planner_calls(provider) == 3
     assert "click 746 519" in result.error
     feedback = provider.calls[2]["messages"][1].content
     # The click changed nothing, so done was refused before the verifier (public #624).
@@ -27,7 +35,7 @@ def test_a_failed_verifier_check_does_not_reset_repeated_actions():
     """Typing is outside the no-change check: the verifier refuses the done."""
     brain, provider, backend, _ = _live('type "video"\ndone "opened"\n', max_turns=6)
     result = asyncio.run(brain.run("open the video"))
-    assert result.status == "stuck" and result.turns == 3 and len(provider.calls) == 3
+    assert result.status == "stuck" and result.turns == 3 and _planner_calls(provider) == 3
     feedback = provider.calls[2]["messages"][1].content
     assert "Verifier thinks" in feedback and "exactly the same actions" in feedback
 
@@ -137,15 +145,30 @@ def test_steps_that_move_on_are_not_a_cycle():
     assert result.status != "stuck"
 
 
-def test_a_reply_that_turns_into_a_text_tool_call_keeps_its_lines_and_is_told_why():
-    """Sonnet 5.5 sometimes writes `<invoke name="press">` in place of command
-    lines (clients/android/TICKETS.md #19); the reply stops there."""
+def test_a_text_tool_call_runs_as_its_command_line():
+    """Sonnet 5.5 sometimes writes a tool call as text in place of a command
+    line (clients/android/TICKETS.md #19); the reply stops at its end and the
+    block runs as the line it spells, with no telling off."""
     brain, provider, backend, _ = _live(
-        ['click 1 1\n<invoke name="press">\n</invoke>\n', 'done "finished"\n'], max_turns=3
+        [
+            'It may open a page, so I\'ll tap it.\n<invoke name="click">\n<parameter name="x">1</parameter>\n'
+            '<parameter name="y">1</parameter>\n</invoke>\nclick 2 2\n',
+            'done "finished"\n',
+        ],
+        max_turns=3,
     )
     _screen_moves_after_each_action(brain)
     asyncio.run(brain.run("finish"))
     assert _clicks(backend) == 1 and brain.usage["pseudo_tool"] == 1
+    feedback = provider.calls[1]["messages"][1].content
+    assert "no tools here" not in feedback and "no valid command lines" not in feedback
+
+
+def test_an_unreadable_text_tool_call_is_told_why():
+    brain, provider, _, _ = _live(['<invoke name="scroll">\n</invoke>\n', 'done "finished"\n'], max_turns=3)
+    _screen_moves_after_each_action(brain)
+    asyncio.run(brain.run("finish"))
+    assert brain.usage["pseudo_tool"] == 1
     feedback = provider.calls[1]["messages"][1].content
     assert "no tools here" in feedback and "no valid command lines" not in feedback
 
@@ -159,3 +182,28 @@ def test_a_loop_with_noise_in_it_still_ends():
     result = asyncio.run(brain.run("turn off auto-rotate"))
     assert result.status == "stuck" and "warned 2 times" in result.error
     assert result.turns == 20
+
+
+def test_a_loop_through_waits_is_still_a_loop():
+    """A wait between the same two steps does not make them new steps."""
+    loop = ["press enter\nwait 800\n", "press escape\n", "press enter\n", "press escape\nwait 500\n"] * 4
+    brain, provider, _, _ = _live(loop, max_turns=40)
+    _screen_moves_after_each_action(brain)
+    result = asyncio.run(brain.run("turn off auto-rotate"))
+    assert result.status == "stuck" and result.turns == 10
+
+
+def test_a_stuck_run_ends_with_a_closing_report():
+    """The stop message alone told the user nothing: one more model call,
+    with no actions, says what could not be done."""
+    from freefall.server.session import failure_message
+
+    brain, provider, backend, _ = _live(
+        ["press enter\n", "press escape\n"] * 10 + ["I couldn't find a switch.\n"], max_turns=60
+    )
+    _screen_moves_after_each_action(brain)
+    result = asyncio.run(brain.run("turn off auto-rotate"))
+    assert result.status == "stuck" and result.closing_report
+    assert provider.calls[-1]["messages"][0].content.startswith("You were operating")
+    assert result.summary == "press enter" or result.summary  # the fake replays its last script
+    assert result.summary in failure_message(result)

@@ -16,6 +16,14 @@ from freefall.types import DisplayGeometry, Frame
 DISPLAY = DisplayGeometry(1, 0, 0, 1512, 982, 2.0)
 
 
+def _planner_calls(provider) -> int:
+    """Model calls that planned a turn: not the closing report a stuck or
+    out-of-steps run asks for."""
+    from freefall.brain.loop import CLOSING_REPORT_PROMPT
+
+    return sum(1 for c in provider.calls if c["messages"][0].content != CLOSING_REPORT_PROMPT)
+
+
 def make(script, decider=None, delay=0.0, **cfg):
     clock = SessionClock()
     ring = FrameRing()
@@ -361,7 +369,7 @@ def test_the_same_actions_three_turns_running_stop_the_run():
     brain, provider, backend, _ = _live("click 746 519\n")
     result = asyncio.run(brain.run("open the video"))
     assert result.status == "stuck" and result.turns == 3
-    assert len(provider.calls) == 3 and _clicks(backend) == 2  # the third copy never ran
+    assert _planner_calls(provider) == 3 and _clicks(backend) == 2  # the third copy never ran
     assert "click 746 519" in result.error
     # The model was told before its third turn.
     assert "exactly the same actions as last turn: click 746 519" in provider.calls[2]["messages"][1].content
@@ -504,7 +512,7 @@ def test_an_action_that_changes_nothing_does_not_finish_an_unverified_run():
     )
     result = asyncio.run(brain.run("submit the form"))
     assert result.status != "done", result
-    assert len(provider.calls) == 2
+    assert _planner_calls(provider) == 2
 
 
 def test_a_change_stamped_with_the_dispatch_time_still_counts_as_a_change():

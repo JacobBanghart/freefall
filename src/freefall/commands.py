@@ -648,6 +648,10 @@ class LineParser:
     prose: list[str] = field(default_factory=list)
     space: str = PIXELS
     elements: Any = None  # the element table shown to the model this turn
+    # An open <invoke> block: [name, [(param, value), ...], commands made
+    # inside it]. Sonnet 5.5 sometimes writes a tool call as text; the block
+    # becomes one command line (TICKETS.md #19).
+    invoke: list | None = None
 
     def __post_init__(self) -> None:
         if self.space not in COORDINATE_SPACES:
@@ -667,9 +671,57 @@ class LineParser:
 
     def flush(self) -> list[Parsed]:
         line, self.buffer = self.buffer, ""
-        return self._line(line) if line.strip() else []
+        out = self._line(line) if line.strip() else []
+        if self.invoke is not None:
+            out.extend(self._close_invoke())  # the reply stopped at </invoke>
+        return out
 
     def _line(self, line: str) -> list[Parsed]:
+        if not self.in_fence and INVOKE_TAG.search(line):
+            out: list[Parsed] = []
+            for piece in INVOKE_PIECES.findall(line):
+                out.extend(self._invoke_piece(piece))
+            return out
+        out = self._plain(line)
+        if self.invoke is not None and out:
+            self.invoke[2] += len(out)  # a command line written inside the block
+        return out
+
+    def _invoke_piece(self, piece: str) -> list[Parsed]:
+        s = piece.strip()
+        if s.startswith("<invoke"):
+            out = self._close_invoke() if self.invoke is not None else []
+            m = re.match(r'<invoke\b[^>]*?name\s*=\s*"([^"]*)"', s)
+            self.invoke = [m.group(1) if m else "", [], 0]
+            self.prose.append(s)
+            return out
+        if s.startswith("</invoke"):
+            self.prose.append(s)
+            return self._close_invoke() if self.invoke is not None else []
+        m = re.match(r'<parameter\b[^>]*?name\s*=\s*"([^"]*)"\s*>(.*?)(?:</parameter>)?$', s, re.S)
+        if m:
+            self.prose.append(s)
+            if self.invoke is None:
+                self.invoke = ["", [], 0]  # its <invoke> line was lost
+            self.invoke[1].append((m.group(1), m.group(2)))
+            return []
+        if s.startswith("</parameter") or s.startswith("</function_calls") or s.startswith("<function_calls"):
+            return []
+        return self._line(piece) if s else []
+
+    def _close_invoke(self) -> list[Parsed]:
+        name, params, made = self.invoke
+        self.invoke = None
+        if made:
+            return []  # it held plain command lines, already run
+        for line in invoke_lines(name, params):
+            p = self._parse(line)
+            if isinstance(p, Command):
+                self.count += 1
+                return [p]
+        return []
+
+    def _plain(self, line: str) -> list[Parsed]:
         stripped = line.strip()
         if stripped.startswith("```"):
             self.in_fence = not self.in_fence
@@ -678,19 +730,53 @@ class LineParser:
             if not rest or re.fullmatch(r"[A-Za-z0-9_-]+", rest) and rest.lower() not in VERBS:
                 return []
             line = rest
-        if self.space == NORM1000:
-            # Validate on the grid (0..1000 inclusive), then convert.
-            p = parse_line(line, width=GRID + 1, height=GRID + 1, index=self.count, elements=self.elements)
-            if isinstance(p, Command):
-                p = grid_to_frame(p, self.width, self.height)
-        else:
-            p = parse_line(line, width=self.width, height=self.height, index=self.count, elements=self.elements)
+        p = self._parse(line)
         if p is None:
             if stripped:
                 self.prose.append(stripped)
             return []
         self.count += 1
         return [p]
+
+    def _parse(self, line: str) -> Parsed | None:
+        if self.space == NORM1000:
+            # Validate on the grid (0..1000 inclusive), then convert.
+            p = parse_line(line, width=GRID + 1, height=GRID + 1, index=self.count, elements=self.elements)
+            if isinstance(p, Command):
+                p = grid_to_frame(p, self.width, self.height)
+            return p
+        return parse_line(line, width=self.width, height=self.height, index=self.count, elements=self.elements)
+
+
+INVOKE_TAG = re.compile(r"</?invoke\b|<parameter\b")
+# A line split at each tag: text before the first tag, then each tag with the text up to the next.
+INVOKE_PIECES = re.compile(r"[^<]+|<[^<]*(?:<(?!invoke\b|/invoke\b|parameter\b)[^<]*)*")
+
+
+def invoke_lines(name: str, params: list[tuple[str, str]]) -> list[str]:
+    """Command lines a tool call written as text may mean, best first:
+    `<invoke name="press"><parameter name="target">#8</parameter>` is
+    `press #8`; a parameter named like a verb names it
+    (`<parameter name="press">#1</parameter>`). Values that are not a
+    single word, number or #id are quoted in the second try."""
+    verb = name.strip().lower()
+    vals = [v.strip() for _, v in params if v.strip()]
+    if VERB_ALIASES.get(verb, verb) not in VERBS:
+        named = [(k, v) for k, v in params if VERB_ALIASES.get(k.strip().lower(), k.strip().lower()) in VERBS]
+        if not named:
+            return []
+        verb = named[0][0].strip().lower()
+        vals = [v.strip() for k, v in params if v.strip() and (k, v) != named[0]]
+        vals.insert(0, named[0][1].strip())
+    plain = " ".join([verb, *vals]).strip()
+
+    def q(v: str) -> str:
+        if re.fullmatch(r"#?-?\d+|[A-Za-z0-9+_.-]+", v) or (len(v) >= 2 and v[0] == v[-1] == '"'):
+            return v
+        return quote(v)
+
+    quoted = " ".join([verb, *(q(v) for v in vals)]).strip()
+    return [plain] if quoted == plain else [quoted, plain]
 
 
 def parse_all(

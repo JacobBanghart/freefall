@@ -100,9 +100,9 @@ class FakeProvider:
             # on the demo's first turn; after an inspect it would be the zoom
             # crop, so the fallback point is the crop's centre, not the screen's.
             text = _demo_script(images[-1])
-        # Like the Anthropic provider's stop sequence: a reply that starts a
-        # text tool call ends there.
-        cut = text.find("<invoke")
+        # Like the Anthropic provider's stop sequence: a reply with a text
+        # tool call ends at its </invoke>.
+        cut = text.find("</invoke>")
         if cut >= 0:
             text = text[:cut]
             self.timing.stop_reason = "stop_sequence"

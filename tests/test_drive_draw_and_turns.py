@@ -22,6 +22,14 @@ from test_brain import _clicks, _live, _screen_moves_after_each_action
 # ---------------------------------------------------------------- the prompt
 
 
+def _planner_calls(provider) -> int:
+    """Model calls that planned a turn: not the closing report a stuck or
+    out-of-steps run asks for."""
+    from freefall.brain.loop import CLOSING_REPORT_PROMPT
+
+    return sum(1 for c in provider.calls if c["messages"][0].content != CLOSING_REPORT_PROMPT)
+
+
 @pytest.mark.parametrize("platform", ["macos", "windows", "linux"])
 @pytest.mark.parametrize("draw", [True, False])
 @pytest.mark.parametrize("space", ["pixels", "norm1000"])
@@ -134,7 +142,7 @@ def test_the_repeat_detector_still_stops_a_ten_turn_run_at_turn_three():
     brain, provider, backend, _ = _live("click 746 519\n", max_turns=DRIVE_MAX_TURNS)
     result = asyncio.run(brain.run("open the video"))
     assert result.status == "stuck" and result.turns == 3
-    assert len(provider.calls) == 3 and _clicks(backend) == 2
+    assert _planner_calls(provider) == 3 and _clicks(backend) == 2
 
 
 def test_a_run_that_keeps_changing_the_screen_stops_at_ten_turns():

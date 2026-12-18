@@ -1105,6 +1105,8 @@ fn command_verb(v: &str) -> bool {
 }
 
 const NAME_PARAMS: &[&str] = &["name", "tool", "command", "action"];
+const ELEMENT_PARAMS: &[&str] = &["id", "element", "element_id", "target", "index", "ref", "number"];
+const ELEMENT_ID_VERBS: &[&str] = &["press", "click", "focus", "type", "double"];
 
 fn name_param(k: &str) -> bool {
     NAME_PARAMS.contains(&lower(strip(k)).as_str())
@@ -1140,9 +1142,19 @@ pub fn invoke_lines(name: &str, params: &[(String, String)]) -> Vec<String> {
     }
     let params = &params[..];
     let mut verb = lower(strip(&name));
+    // An element id given as a bare number (<parameter name="id">8</parameter>) is #8, not the key 8.
+    let element_verb = ELEMENT_ID_VERBS.contains(&verb_of(&verb).as_str());
     let mut vals: Vec<String> = params
         .iter()
-        .map(|(_, v)| strip(v).to_string())
+        .map(|(k, v)| {
+            let v = strip(v);
+            let id = !v.is_empty() && v.chars().all(|c| c.is_ascii_digit());
+            if element_verb && id && ELEMENT_PARAMS.contains(&lower(strip(k)).as_str()) {
+                format!("#{v}")
+            } else {
+                v.to_string()
+            }
+        })
         .filter(|v| !v.is_empty())
         .collect();
     if !command_verb(&verb) {
@@ -1234,5 +1246,7 @@ mod invoke_tests {
         p.feed("I'll open it.\n<invoke name=\"press\">\n");
         assert!(p.flush().is_empty());
         assert_eq!(p.unread_invoke, "press");
+        assert_eq!(invoke_lines("press", &[("id".into(), "8".into())]), ["press #8"]);
+        assert_eq!(invoke_lines("wait", &[("id".into(), "8".into())]), ["wait 8"]);
     }
 }

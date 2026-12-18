@@ -760,6 +760,10 @@ INVOKE_TAG = re.compile(r"</?invoke\b|<parameter\b")
 INVOKE_PIECES = re.compile(r"[^<]+|<[^<]*(?:<(?!invoke\b|/invoke\b|parameter\b)[^<]*)*")
 
 
+ELEMENT_PARAMS = ("id", "element", "element_id", "target", "index", "ref", "number")
+ELEMENT_ID_VERBS = ("press", "click", "focus", "type", "double")
+
+
 def _verb(word: str) -> str:
     w = word.strip().lower()
     return VERB_ALIASES.get(w, w)
@@ -794,6 +798,13 @@ def invoke_lines(name: str, params: list[tuple[str, str]]) -> list[str]:
             name, params = named[0][1], [p for p in params if p != named[0]]
             verb = name.strip().lower()
             vals = [v.strip() for _, v in params if v.strip()]
+    # An element id given as a bare number (<parameter name="id">8</parameter>) is #8, not the key 8.
+    if _verb(verb) in ELEMENT_ID_VERBS:
+        vals = [
+            f"#{v.strip()}" if k.strip().lower() in ELEMENT_PARAMS and v.strip().isdigit() else v.strip()
+            for k, v in params
+            if v.strip()
+        ]
     if _verb(verb) not in VERBS:
         named = [(k, v) for k, v in params if VERB_ALIASES.get(k.strip().lower(), k.strip().lower()) in VERBS]
         if not named:

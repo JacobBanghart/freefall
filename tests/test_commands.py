@@ -130,4 +130,9 @@ def test_more_shapes_of_text_tool_calls():
         "",
     )
     assert run('I\'ll open it.\n<invoke name="press">\n') == ([], "press")
+    assert run('<invoke name="wait">\n<parameter name="id">8</parameter>\n') == (["wait 8"], "")
+    # An element id as a bare number is #8 (here without a table, so rejected, not the key 8).
+    p = LineParser(width=576, height=1280)
+    got = p.feed('<invoke name="press">\n<parameter name="id">8</parameter>\n') + p.flush()
+    assert got == [] and p.unread_invoke == "press"
     assert run('<invoke>\n<parameter name="name">press</parameter>\n') == ([], "press")

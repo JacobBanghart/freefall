@@ -520,6 +520,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "freefall-phone-brain"
+version = "0.2.0"
+dependencies = [
+ "freefall-client-core",
+ "freefall-gate",
+ "freefall-lines",
+ "freefall-pycompat",
+ "serde_json",
+]
+
+[[package]]
 name = "freefall-protocol"
 version = "0.2.0"
 dependencies = [

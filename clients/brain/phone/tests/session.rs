@@ -1,0 +1,459 @@
+//! The phone brain against the real client core with fake OS backends, in
+//! memory, with a scripted model: nothing is captured, touched or called.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use freefall_client_core::fakes::{self, FakeHandles};
+use freefall_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
+use freefall_client_core::protocol::{BrainEvent, Mode};
+use freefall_client_core::safety::ConfirmPolicy;
+use freefall_client_core::transport::{MemTransport, mem_pair};
+use freefall_client_core::{Client, ClientConfig};
+use freefall_phone_brain::{Config, Llm, LlmReply, LlmRequest, Usage};
+use serde_json::Value;
+
+const APP: TargetBinding = TargetBinding {
+    pid: 4242,
+    start_time: 1,
+};
+const DONE_MODEL: &str = "done-model";
+
+type Script = Box<dyn Fn(usize, &LlmRequest) -> String + Send>;
+
+/// A model that answers from a script: the planner's n-th call gets
+/// `plan(n)`, the done check `p_true` in the structured decider's shape.
+struct Fake {
+    plan: Script,
+    p_true: Vec<f64>,
+    calls: Arc<Mutex<Vec<LlmRequest>>>,
+}
+
+impl Llm for Fake {
+    fn complete(&self, req: LlmRequest) -> Result<LlmReply, String> {
+        let mut calls = self.calls.lock().unwrap();
+        let text = if req.model == DONE_MODEL {
+            let n = calls.iter().filter(|r| r.model == DONE_MODEL).count();
+            let p = self.p_true.get(n).or(self.p_true.last()).copied().unwrap_or(1.0);
+            format!(r#"{{"answers":[{{"name":"report_true","type":"predicate","probability":{p}}}]}}"#)
+        } else {
+            let n = calls.iter().filter(|r| r.model != DONE_MODEL).count();
+            (self.plan)(n, &req)
+        };
+        calls.push(req);
+        Ok(LlmReply {
+            text,
+            usage: Usage {
+                input: 100,
+                output: 10,
+                cache_read: 50,
+                cache_write: 0,
+            },
+            stop_reason: Some("end_turn".into()),
+        })
+    }
+}
+
+fn button(title: &str, y: i64) -> AxNode {
+    AxNode {
+        role: "button".into(),
+        title: Some(title.into()),
+        enabled: true,
+        owner: Some(APP),
+        rect: [100, y, 300, 60],
+        ..Default::default()
+    }
+}
+
+struct Run {
+    events: Vec<BrainEvent>,
+    calls: Vec<LlmRequest>,
+    confirms: Vec<String>,
+    /// The record's lines, parsed.
+    record: Vec<Value>,
+    handles: FakeHandles,
+}
+
+impl Run {
+    fn commands(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for e in &self.events {
+            if let BrainEvent::Commands(b) = e {
+                out.extend(b.cmds.iter().map(|c| c.line.clone()));
+            }
+        }
+        out
+    }
+    fn ended(&self) -> (String, Option<String>) {
+        for e in self.events.iter().rev() {
+            if let BrainEvent::TaskUpdated(t) = e
+                && t.state != "active"
+            {
+                return (t.state.clone(), t.question.clone());
+            }
+        }
+        panic!("the task did not end: {:?}", self.events)
+    }
+    fn errors(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for e in &self.events {
+            if let BrainEvent::Error(x) = e {
+                out.push((x.code.clone(), x.message.clone()));
+            }
+        }
+        out
+    }
+    fn run_done(&self) -> &Value {
+        self.record
+            .iter()
+            .find(|r| r["type"] == "run_done")
+            .expect("a run_done line")
+    }
+    fn user(&self, n: usize) -> &str {
+        &self
+            .calls
+            .iter()
+            .filter(|r| r.model != DONE_MODEL)
+            .nth(n)
+            .expect("that turn")
+            .user
+    }
+}
+
+struct Setup {
+    task: &'static str,
+    tree: Vec<AxNode>,
+    plan: Script,
+    p_true: Vec<f64>,
+    /// The user's answer to each confirmation card.
+    approve: bool,
+    /// Press Stop once this many command batches came.
+    stop_after: Option<usize>,
+}
+
+impl Setup {
+    fn new(task: &'static str, plan: impl Fn(usize, &LlmRequest) -> String + Send + 'static) -> Setup {
+        Setup {
+            task,
+            tree: vec![button("Wi-Fi", 100), button("Bluetooth", 200)],
+            plan: Box::new(plan),
+            p_true: Vec::new(),
+            approve: true,
+            stop_after: None,
+        }
+    }
+
+    fn run(self) -> Run {
+        let dir = scratch();
+        let (client_end, brain_end) = mem_pair();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let llm = Fake {
+            plan: self.plan,
+            p_true: self.p_true.clone(),
+            calls: calls.clone(),
+        };
+        let cfg = Config {
+            done_model: (!self.p_true.is_empty()).then(|| DONE_MODEL.to_string()),
+            settle: Duration::from_millis(150),
+            first_frame: Duration::from_secs(2),
+            confirm_countdown_s: 3.0,
+            runs_dir: Some(dir.clone()),
+            ..Config::default()
+        };
+        let brain = freefall_phone_brain::spawn(brain_end, llm, cfg);
+
+        let (backends, handles) = fakes::backends(Some(APP));
+        *handles.tree.borrow_mut() = self.tree;
+        let mut ccfg = ClientConfig::new("freefall-android/0.1");
+        ccfg.mode = Mode::DryRun;
+        ccfg.confirm = ConfirmPolicy::Ask;
+        ccfg.scope = CaptureScope::Private {
+            display: 1,
+            binding: APP,
+            name: "FixtureApp".into(),
+        };
+        let mut c: Client<MemTransport> = Client::new(ccfg, client_end, backends);
+        c.start(Duration::from_secs(2)).expect("session");
+        c.send_front(Some("FixtureApp".into())).unwrap();
+        c.send_text(self.task).unwrap();
+
+        let mut events = Vec::new();
+        let mut confirms = Vec::new();
+        let mut batches = 0;
+        let mut last_frame = Instant::now() - Duration::from_secs(1);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        'run: while Instant::now() < deadline {
+            if last_frame.elapsed() >= Duration::from_millis(50) {
+                c.capture_once().unwrap();
+                last_frame = Instant::now();
+            }
+            let Some(e) = c.pump(Duration::from_millis(10)).expect("pump") else {
+                continue;
+            };
+            match &e {
+                BrainEvent::ConfirmRequest(r) => {
+                    confirms.push(r.summary.clone());
+                    c.answer_confirm(self.approve).unwrap();
+                }
+                BrainEvent::Commands(_) => {
+                    batches += 1;
+                    if self.stop_after == Some(batches) {
+                        c.user_stop().unwrap();
+                    }
+                }
+                BrainEvent::TaskUpdated(t) if t.state != "active" => {
+                    events.push(e);
+                    break 'run;
+                }
+                _ => {}
+            }
+            events.push(e);
+        }
+        drop(c); // closes the session: the brain thread ends
+        brain.join().unwrap();
+        let calls = calls.lock().unwrap().clone();
+        let record = read_record(&dir);
+        Run {
+            events,
+            calls,
+            confirms,
+            record,
+            handles,
+        }
+    }
+}
+
+fn scratch() -> PathBuf {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("freefall-phone-brain-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+fn read_record(dir: &PathBuf) -> Vec<Value> {
+    let mut out = Vec::new();
+    for f in std::fs::read_dir(dir).expect("a runs directory") {
+        let text = std::fs::read_to_string(f.unwrap().path()).unwrap();
+        out.extend(text.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    out
+}
+
+#[test]
+fn a_request_is_planned_run_and_done() {
+    let run = Setup::new("turn on wifi", |n, _| match n {
+        0 => "I will tap Wi-Fi.\npress #1".into(),
+        _ => "done \"Wi-Fi is on\"".into(),
+    })
+    .run();
+    assert_eq!(run.commands(), ["press #1"]);
+    assert_eq!(run.ended(), ("done".into(), None));
+    assert!(run.errors().is_empty(), "{:?}", run.errors());
+    assert!(
+        run.events
+            .iter()
+            .any(|e| matches!(e, BrainEvent::Say(s) if s.text == "Wi-Fi is on"))
+    );
+    // The model saw the screenshot, the element table and its own progress.
+    let first = &run.calls[0];
+    assert_eq!(first.model, "claude-sonnet-5-5");
+    assert_eq!(first.stop_sequences, ["<invoke"]);
+    assert!(first.cache_system && first.image.as_ref().is_some_and(|i| !i.bytes.is_empty()));
+    assert!(first.system.contains("press #N"), "the element prompt is on");
+    assert!(
+        run.user(0)
+            .starts_with("Task: turn on wifi\nTasks:\n#1 [active] turn on wifi\n")
+    );
+    assert!(
+        run.user(0).contains("\n#1 button \"Wi-Fi\" @250,130\n"),
+        "{}",
+        run.user(0)
+    );
+    assert!(
+        run.user(1).contains("Confirmed commands: press #1 (ok)"),
+        "{}",
+        run.user(1)
+    );
+    assert!(run.handles.acted.borrow().is_empty(), "dry-run touches nothing");
+
+    let done = run.run_done();
+    assert_eq!(done["status"], "done");
+    assert_eq!(done["summary"], "Wi-Fi is on");
+    assert_eq!(done["turns"], 2);
+    assert_eq!(done["provider"], "anthropic:claude-sonnet-5-5");
+    assert_eq!(done["effort"], "medium");
+    assert_eq!(done["max_tokens"], 4000);
+    assert_eq!(done["platform"], "android");
+    assert_eq!(done["prompt_id"].as_str().map(str::len), Some(8));
+    assert_eq!(done["usage"]["input"], 200);
+    assert_eq!(done["usage"]["cache_read"], 100);
+    assert_eq!(done["usage"]["cut_off"], 0);
+    assert!(done["elapsed_s"].as_f64().is_some());
+    let turns: Vec<&Value> = run.record.iter().filter(|r| r["type"] == "turn_done").collect();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0]["commands"], 1);
+    assert_eq!(turns[0]["input_tokens"], 100);
+    assert_eq!(turns[0]["stop_reason"], "end_turn");
+}
+
+#[test]
+fn a_typed_line_runs_without_asking_even_in_a_sending_task() {
+    let mut s = Setup::new("send Bob a message saying see you at 5", |n, _| match n {
+        0 => "type \"see you at 5\"".into(),
+        _ => "done \"typed it\"".into(),
+    });
+    s.approve = false;
+    let run = s.run();
+    assert!(run.confirms.is_empty(), "{:?}", run.confirms);
+    assert_eq!(run.commands(), ["type \"see you at 5\""]);
+    assert_eq!(run.ended().0, "done");
+}
+
+#[test]
+fn a_tap_on_send_asks_and_no_skips_it() {
+    let mut s = Setup::new("reply to Bob", |n, _| match n {
+        0 => "press #2".into(),
+        _ => "done \"did not send\"".into(),
+    });
+    s.tree = vec![button("Reply", 100), button("Send", 200)];
+    s.approve = false;
+    let run = s.run();
+    assert_eq!(run.confirms, ["press #2 (button \"Send\")"]);
+    assert!(run.commands().is_empty(), "nothing ran: {:?}", run.commands());
+    assert!(
+        run.user(1).contains("The user said no to: press #2."),
+        "{}",
+        run.user(1)
+    );
+    assert!(
+        run.user(1)
+            .contains("press #2 (denied: risk 1.00 >= 0.6 (not confirmed))")
+    );
+    assert_eq!(run.ended().0, "done");
+}
+
+#[test]
+fn a_tap_on_send_runs_when_approved() {
+    let mut s = Setup::new("reply to Bob", |n, _| match n {
+        0 => "press #2".into(),
+        _ => "done \"sent\"".into(),
+    });
+    s.tree = vec![button("Reply", 100), button("Send", 200)];
+    let run = s.run();
+    assert_eq!(run.confirms.len(), 1);
+    assert_eq!(run.commands(), ["press #2"]);
+}
+
+#[test]
+fn going_round_in_circles_ends_stuck() {
+    let run = Setup::new("turn on dark mode", |n, _| {
+        if n % 2 == 0 { "press #1" } else { "press #2" }.into()
+    })
+    .run();
+    assert_eq!(run.ended().0, "stopped");
+    let errors = run.errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].0, "stuck");
+    assert_eq!(errors[0].1, "Stopped: the same actions kept repeating without progress");
+    // Warned once after three rounds, stuck two rounds after the warning.
+    assert!(
+        run.user(6).contains("You have gone round the same 2 steps 3 times"),
+        "{}",
+        run.user(6)
+    );
+    let done = run.run_done();
+    assert_eq!(done["status"], "stuck");
+    assert_eq!(done["turns"], 10);
+}
+
+#[test]
+fn the_same_actions_again_are_skipped_then_stuck() {
+    let run = Setup::new("turn on dark mode", |_, _| "press #1".into()).run();
+    // After two identical turns the model is warned; the third copy is
+    // skipped and the run is stuck.
+    assert_eq!(run.commands(), ["press #1", "press #1"]);
+    assert!(
+        run.user(2).contains("You wrote exactly the same actions as last turn"),
+        "{}",
+        run.user(2)
+    );
+    assert_eq!(run.run_done()["status"], "stuck");
+    assert_eq!(run.errors()[0].0, "stuck");
+}
+
+#[test]
+fn the_users_stop_ends_the_task() {
+    let mut s = Setup::new("turn on dark mode", |n, _| format!("wait {}", 100 + n));
+    s.stop_after = Some(2);
+    let run = s.run();
+    assert_eq!(run.ended().0, "stopped");
+    assert!(
+        run.errors().is_empty(),
+        "no card for the user's own stop: {:?}",
+        run.errors()
+    );
+    let done = run.run_done();
+    assert_eq!(done["status"], "cancelled");
+    assert_eq!(done["summary"], "stopped before it finished");
+}
+
+#[test]
+fn a_done_the_check_doubts_gets_another_turn() {
+    let mut s = Setup::new("turn on wifi", |n, _| match n {
+        0 => "done \"Wi-Fi is on\"".into(),
+        1 => "press #1".into(),
+        _ => "done \"turned Wi-Fi on\"".into(),
+    });
+    s.p_true = vec![0.1, 0.9];
+    let run = s.run();
+    assert!(run.user(1).contains("does not match (p=0.10)"), "{}", run.user(1));
+    assert_eq!(run.commands(), ["press #1"]);
+    assert_eq!(run.ended().0, "done");
+    let check = run.calls.iter().find(|r| r.model == DONE_MODEL).unwrap();
+    assert!(check.user.contains("Report: Wi-Fi is on"), "{}", check.user);
+    assert!(check.user.contains("Actions it ran, in order: none"), "{}", check.user);
+    assert_eq!(check.effort.as_deref(), Some("low"));
+    let checks: Vec<&Value> = run.record.iter().filter(|r| r["type"] == "done_check").collect();
+    assert_eq!(checks.len(), 2);
+}
+
+#[test]
+fn ask_waits_for_the_answer() {
+    let run = Setup::new("clear my notifications", |n, _| match n {
+        0 => "ask \"Clear all 12 notifications?\"\npress #1".into(),
+        _ => "done \"cleared\"".into(),
+    })
+    .run();
+    assert_eq!(run.confirms, ["Clear all 12 notifications?"]);
+    assert!(
+        run.commands().is_empty(),
+        "the line after ask waits: {:?}",
+        run.commands()
+    );
+    assert!(run.user(1).contains("they answered yes"), "{}", run.user(1));
+}
+
+#[test]
+fn a_reply_without_commands_is_told_so() {
+    let run = Setup::new("turn on wifi", |n, _| match n {
+        0 => "Let me look at the screen first.".into(),
+        _ => "done \"on\"".into(),
+    })
+    .run();
+    assert!(
+        run.user(1).contains("Your last reply had no valid command lines"),
+        "{}",
+        run.user(1)
+    );
+    assert_eq!(run.ended().0, "done");
+}
+
+#[test]
+fn a_say_alone_ends_the_task_asking() {
+    let run = Setup::new("book a table", |_, _| "say \"For how many people?\"".into()).run();
+    assert_eq!(run.ended(), ("done".into(), Some("For how many people?".into())));
+    assert_eq!(run.run_done()["status"], "asked");
+}

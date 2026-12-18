@@ -6,7 +6,7 @@
 # fixed with its checksum in Cargo.lock. Build with `--locked`.
 [workspace]
 resolver = "3"
-members = ["protocol", "core", "windows", "linux", "brain/pycompat", "brain/gate", "brain/lines"]
+members = ["protocol", "core", "windows", "linux", "brain/pycompat", "brain/gate", "brain/lines", "brain/phone"]
 
 [workspace.package]
 version = "0.2.0"
@@ -21,6 +21,7 @@ freefall-protocol = { path = "protocol" }
 freefall-gate = { path = "brain/gate" }
 freefall-pycompat = { path = "brain/pycompat" }
 freefall-lines = { path = "brain/lines" }
+freefall-phone-brain = { path = "brain/phone" }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 # Plain ws:// to a loopback brain; no TLS stack until a remote brain is supported.

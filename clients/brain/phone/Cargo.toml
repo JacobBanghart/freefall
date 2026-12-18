@@ -1,0 +1,15 @@
+[package]
+name = "freefall-phone-brain"
+description = "Freefall's brain on the phone (Android TICKETS.md #12): the planner loop behind the client protocol, over an in-process transport, with the model behind a trait"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+freefall-client-core.workspace = true
+freefall-gate.workspace = true
+freefall-lines.workspace = true
+freefall-pycompat.workspace = true
+serde_json.workspace = true

@@ -56,9 +56,10 @@ DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 # How long a run or batch that ends on an error, a cancel or a closed
 # connection waits for the move back and release that let go of the mouse.
 LET_GO_TIMEOUT_S = 3.0
-# After an app opens, its window keeps building for a moment: the next frame and
-# element table wait until the screen stops changing, so a press planned from them
-# does not hit a stale element (clients/android/TICKETS.md #1).
+# After an app opens, or any turn that changed the screen, the window keeps
+# building or sliding for a moment: the next frame and element table wait until
+# the screen stops changing, so a press planned from them does not hit a stale
+# element (clients/android/TICKETS.md #1).
 OPEN_QUIET_S = 0.3
 OPEN_SETTLE_MAX_S = 2.0
 # Back-and-forth guard: turns that go round the same 2 or 3 steps this many
@@ -1625,9 +1626,17 @@ class Brain:
             # stopped the reply at its end and the parser read it as a line.
             self.usage["pseudo_tool"] += 1
         if pseudo and n_cmds == 0:
+            verb = parser.unread_invoke
+            example = {"press": "press #4", "click": "click 288 900", "scroll": "scroll 288 900 0 600"}.get(
+                verb, "press #4 or scroll 288 900 0 600"
+            )
             self.feedback.append(
-                "Your last reply had an <invoke> block I could not read as a command. You have no tools here: "
-                "write each command as a plain line, for example press #4 or scroll 288 900 0 600."
+                (
+                    f'Your last reply had an <invoke name="{verb}"> block with nothing to {verb}, so nothing ran. '
+                    if verb
+                    else "Your last reply had an <invoke> block I could not read as a command. "
+                )
+                + f"You have no tools here: write each command as a plain line with its target, for example {example}."
             )
         elif n_cmds == 0:
             self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
@@ -2197,7 +2206,12 @@ class Brain:
                 break
             # Let the screen react before the next observation.
             await self._settle()
-            if self._open_settle:
+            # A screen that moved this turn (a new page sliding in after a tap
+            # or Back) is still moving: wait for it to stop, so the next frame
+            # and element table are not mid-animation. Rotate-cant lost a turn
+            # to a stale_target twelve times in three runs that way.
+            moved = changes0 is not None and getattr(self.ring, "changes", changes0) > changes0
+            if self._open_settle or moved:
                 self._open_settle = False
                 quiet = getattr(self.ring, "wait_quiet", None)
                 if quiet is not None and not self.cfg.dry_run:

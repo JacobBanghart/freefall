@@ -114,3 +114,20 @@ def test_a_text_tool_call_reads_as_the_command_line_it_spells():
     # Plain lines inside a block run as they are; the block adds nothing.
     assert run("<invoke>\npress enter\n</invoke>\nscroll 288 900 0 600") == ["press enter", "scroll 288 900 0 600"]
     assert run('<invoke name="scroll">\n</invoke>') == []
+
+
+def test_more_shapes_of_text_tool_calls():
+    from freefall.commands import LineParser
+
+    def run(text):
+        p = LineParser(width=576, height=1280)
+        out = [c.raw for c in p.feed(text) + p.flush()]
+        return out, p.unread_invoke
+
+    assert run("<invoke>click 288 1192") == (["click 288 1192"], "")
+    assert run('<invoke>\n<parameter name="name">press</parameter>\n<parameter name="key">enter</parameter>\n') == (
+        ["press enter"],
+        "",
+    )
+    assert run('I\'ll open it.\n<invoke name="press">\n') == ([], "press")
+    assert run('<invoke>\n<parameter name="name">press</parameter>\n') == ([], "press")

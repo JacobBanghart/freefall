@@ -816,6 +816,9 @@ pub struct LineParser {
     /// An open `<invoke>` block. Sonnet 5.5 sometimes writes a tool call as
     /// text; the block becomes one command line (TICKETS.md #19).
     pub invoke: Option<Invoke>,
+    /// The verb of the last block that could not be read as a command (no
+    /// arguments): the planner's feedback names it.
+    pub unread_invoke: String,
 }
 
 /// A tool call written as text: its name, its parameters, and the command
@@ -860,6 +863,7 @@ impl LineParser {
             elements,
             windows_keys,
             invoke: None,
+            unread_invoke: String::new(),
         })
     }
 
@@ -905,26 +909,34 @@ impl LineParser {
     fn invoke_piece(&mut self, piece: &str) -> Vec<Parsed> {
         let s = strip(piece).to_string();
         if s.starts_with("<invoke") {
-            let out = if self.invoke.is_some() {
+            let mut out = if self.invoke.is_some() {
                 self.close_invoke()
             } else {
                 vec![]
             };
-            let head = s.split('>').next().unwrap_or("");
+            let (head, rest) = s.split_once('>').unwrap_or((&s, ""));
             self.invoke = Some(Invoke {
                 name: attr_name(head).unwrap_or_default(),
                 ..Invoke::default()
             });
-            self.prose.push(s);
+            self.prose.push(format!("{head}>"));
+            if !strip(rest).is_empty() {
+                out.extend(self.line(rest)); // <invoke>press #8
+            }
             return out;
         }
         if s.starts_with("</invoke") {
-            self.prose.push(s);
-            return if self.invoke.is_some() {
+            let (head, rest) = s.split_once('>').unwrap_or((&s, ""));
+            self.prose.push(format!("{head}>"));
+            let mut out = if self.invoke.is_some() {
                 self.close_invoke()
             } else {
                 vec![]
             };
+            if !strip(rest).is_empty() {
+                out.extend(self.line(rest));
+            }
+            return out;
         }
         if let Some((name, value)) = parameter(&s) {
             self.prose.push(s);
@@ -955,6 +967,7 @@ impl LineParser {
                 return vec![Parsed::Command(c)];
             }
         }
+        self.unread_invoke = invoke_verb(&inv.name, &inv.params);
         vec![]
     }
 
@@ -1079,9 +1092,37 @@ fn parameter(s: &str) -> Option<(String, String)> {
     Some((name, value.to_string()))
 }
 
+fn verb_of(word: &str) -> String {
+    let w = lower(strip(word));
+    VERB_ALIASES
+        .iter()
+        .find(|(a, _)| *a == w)
+        .map_or(w.clone(), |(_, b)| b.to_string())
+}
+
 fn command_verb(v: &str) -> bool {
-    let v = VERB_ALIASES.iter().find(|(a, _)| *a == v).map_or(v, |(_, b)| b);
-    VERBS.contains(&v)
+    VERBS.contains(&verb_of(v).as_str())
+}
+
+const NAME_PARAMS: &[&str] = &["name", "tool", "command", "action"];
+
+fn name_param(k: &str) -> bool {
+    NAME_PARAMS.contains(&lower(strip(k)).as_str())
+}
+
+/// `invoke_verb`: the verb a text tool call names: its name, a parameter
+/// named like a verb, or the value of a `name` parameter.
+pub fn invoke_verb(name: &str, params: &[(String, String)]) -> String {
+    if command_verb(name) {
+        return verb_of(name);
+    }
+    if let Some((k, _)) = params.iter().find(|(k, _)| command_verb(k)) {
+        return verb_of(k);
+    }
+    params
+        .iter()
+        .find(|(k, v)| name_param(k) && command_verb(v))
+        .map_or(String::new(), |(_, v)| verb_of(v))
 }
 
 /// `invoke_lines`: the command lines a tool call written as text may mean,
@@ -1089,7 +1130,16 @@ fn command_verb(v: &str) -> bool {
 /// is `press #8`; a parameter named like a verb names it. Values that are not
 /// one word, number or #id are quoted in the first try.
 pub fn invoke_lines(name: &str, params: &[(String, String)]) -> Vec<String> {
-    let mut verb = lower(strip(name));
+    let mut name = name.to_string();
+    let mut params = params.to_vec();
+    if !command_verb(&name) {
+        // <invoke><parameter name="name">press</parameter><parameter name="key">enter</parameter>
+        if let Some(i) = params.iter().position(|(k, v)| name_param(k) && command_verb(v)) {
+            name = params.remove(i).1;
+        }
+    }
+    let params = &params[..];
+    let mut verb = lower(strip(&name));
     let mut vals: Vec<String> = params
         .iter()
         .map(|(_, v)| strip(v).to_string())
@@ -1171,5 +1221,18 @@ mod invoke_tests {
             ["press enter", "scroll 288 900 0 600"]
         );
         assert!(run("<invoke name=\"scroll\">\n</invoke>").is_empty());
+    }
+
+    #[test]
+    fn more_shapes_of_text_tool_calls() {
+        assert_eq!(run("<invoke>click 288 1192"), ["click 288 1192"]);
+        assert_eq!(
+            run("<invoke>\n<parameter name=\"name\">press</parameter>\n<parameter name=\"key\">enter</parameter>\n"),
+            ["press enter"]
+        );
+        let mut p = LineParser::new(Some(576), Some(1280), PIXELS, None, false).unwrap();
+        p.feed("I'll open it.\n<invoke name=\"press\">\n");
+        assert!(p.flush().is_empty());
+        assert_eq!(p.unread_invoke, "press");
     }
 }

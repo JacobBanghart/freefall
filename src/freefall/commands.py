@@ -652,6 +652,9 @@ class LineParser:
     # inside it]. Sonnet 5.5 sometimes writes a tool call as text; the block
     # becomes one command line (TICKETS.md #19).
     invoke: list | None = None
+    # The verb of the last block that could not be read as a command (no
+    # arguments): the planner's feedback names it.
+    unread_invoke: str = ""
 
     def __post_init__(self) -> None:
         if self.space not in COORDINATE_SPACES:
@@ -691,13 +694,16 @@ class LineParser:
         s = piece.strip()
         if s.startswith("<invoke"):
             out = self._close_invoke() if self.invoke is not None else []
-            m = re.match(r'<invoke\b[^>]*?name\s*=\s*"([^"]*)"', s)
+            head, _, rest = s.partition(">")
+            m = re.match(r'<invoke\b[^>]*?name\s*=\s*"([^"]*)"', head)
             self.invoke = [m.group(1) if m else "", [], 0]
-            self.prose.append(s)
-            return out
+            self.prose.append(head + ">")
+            return out + (self._line(rest) if rest.strip() else [])  # <invoke>press #8
         if s.startswith("</invoke"):
-            self.prose.append(s)
-            return self._close_invoke() if self.invoke is not None else []
+            head, _, rest = s.partition(">")
+            self.prose.append(head + ">")
+            out = self._close_invoke() if self.invoke is not None else []
+            return out + (self._line(rest) if rest.strip() else [])
         m = re.match(r'<parameter\b[^>]*?name\s*=\s*"([^"]*)"\s*>(.*?)(?:</parameter>)?$', s, re.S)
         if m:
             self.prose.append(s)
@@ -719,6 +725,7 @@ class LineParser:
             if isinstance(p, Command):
                 self.count += 1
                 return [p]
+        self.unread_invoke = invoke_verb(name, params)
         return []
 
     def _plain(self, line: str) -> list[Parsed]:
@@ -753,6 +760,25 @@ INVOKE_TAG = re.compile(r"</?invoke\b|<parameter\b")
 INVOKE_PIECES = re.compile(r"[^<]+|<[^<]*(?:<(?!invoke\b|/invoke\b|parameter\b)[^<]*)*")
 
 
+def _verb(word: str) -> str:
+    w = word.strip().lower()
+    return VERB_ALIASES.get(w, w)
+
+
+def invoke_verb(name: str, params: list[tuple[str, str]]) -> str:
+    """The verb a text tool call names: its name, a parameter named like a
+    verb, or the value of a `name` parameter (`<parameter name="name">press`)."""
+    if _verb(name) in VERBS:
+        return _verb(name)
+    for k, _v in params:
+        if _verb(k) in VERBS:
+            return _verb(k)
+    for k, v in params:
+        if k.strip().lower() in ("name", "tool", "command", "action") and _verb(v) in VERBS:
+            return _verb(v)
+    return ""
+
+
 def invoke_lines(name: str, params: list[tuple[str, str]]) -> list[str]:
     """Command lines a tool call written as text may mean, best first:
     `<invoke name="press"><parameter name="target">#8</parameter>` is
@@ -761,7 +787,14 @@ def invoke_lines(name: str, params: list[tuple[str, str]]) -> list[str]:
     single word, number or #id are quoted in the second try."""
     verb = name.strip().lower()
     vals = [v.strip() for _, v in params if v.strip()]
-    if VERB_ALIASES.get(verb, verb) not in VERBS:
+    if _verb(verb) not in VERBS:
+        named = [(k, v) for k, v in params if k.strip().lower() in ("name", "tool", "command", "action")]
+        if named and _verb(named[0][1]) in VERBS:
+            # <invoke><parameter name="name">press</parameter><parameter name="target">#8</parameter>
+            name, params = named[0][1], [p for p in params if p != named[0]]
+            verb = name.strip().lower()
+            vals = [v.strip() for _, v in params if v.strip()]
+    if _verb(verb) not in VERBS:
         named = [(k, v) for k, v in params if VERB_ALIASES.get(k.strip().lower(), k.strip().lower()) in VERBS]
         if not named:
             return []

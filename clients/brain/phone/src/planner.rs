@@ -61,6 +61,10 @@ no apology.";
 /// After a stale or off-target refusal, how long to wait for the screen to update
 /// (Python's FRESH_FRAME_WAIT_S).
 const FRESH_FRAME_WAIT: Duration = Duration::from_secs(5);
+/// A screen that moved waits this long without a change before the next
+/// frame is read, at most OPEN_SETTLE_MAX (OPEN_QUIET_S in loop.py).
+const OPEN_QUIET: Duration = Duration::from_millis(300);
+const OPEN_SETTLE_MAX: Duration = Duration::from_secs(2);
 const MODIFIER_KEYS: &[&str] = &["cmd", "control", "option", "shift", "fn"];
 
 /// How a task ended, as the Python brain's RunResult says it.
@@ -391,7 +395,9 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                 break;
             }
             self.settle();
-            if self.opened {
+            // A screen that moved this turn is still moving: wait for it to
+            // stop, so the next frame is not mid-animation (loop.py).
+            if self.opened || self.w.changes > changes0 {
                 self.opened = false;
                 self.wait_quiet();
             }
@@ -524,11 +530,23 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                 // stopped at its end and the parser read it as a line.
                 self.pseudo_tool += 1;
                 if n_cmds == 0 {
-                    self.feedback.push(
-                        "Your last reply had an <invoke> block I could not read as a command. You have no tools \
-                         here: write each command as a plain line, for example press #4 or scroll 288 900 0 600."
-                            .into(),
-                    );
+                    let verb = parser.unread_invoke.clone();
+                    let example = match verb.as_str() {
+                        "press" => "press #4",
+                        "click" => "click 288 900",
+                        "scroll" => "scroll 288 900 0 600",
+                        _ => "press #4 or scroll 288 900 0 600",
+                    };
+                    let head = if verb.is_empty() {
+                        "Your last reply had an <invoke> block I could not read as a command. ".to_string()
+                    } else {
+                        format!(
+                            "Your last reply had an <invoke name=\"{verb}\"> block with nothing to {verb}, so nothing ran. "
+                        )
+                    };
+                    self.feedback.push(format!(
+                        "{head}You have no tools here: write each command as a plain line with its target, for example {example}."
+                    ));
                 }
             }
             _ => {}
@@ -1000,14 +1018,15 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
 
     /// After `open`: the app's start animation moves its elements, so the
     /// next turn waits for a frame that did not change (at most 2 s more).
+    /// Wait until no changed frame arrives for OPEN_QUIET, at most
+    /// OPEN_SETTLE_MAX (`wait_quiet` in ring.py).
     fn wait_quiet(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            let (seq, changes) = (self.w.frame.as_ref().map_or(0, |f| f.seq), self.w.changes);
-            let next = self
-                .w
-                .wait_until(deadline, |w| w.frame.as_ref().is_some_and(|f| f.seq > seq));
-            if !next || self.w.changes == changes {
+        let deadline = Instant::now() + OPEN_SETTLE_MAX;
+        while Instant::now() < deadline {
+            let changes = self.w.changes;
+            let until = (Instant::now() + OPEN_QUIET).min(deadline);
+            let changed = self.w.wait_until(until, |w| w.changes > changes);
+            if !changed {
                 return;
             }
         }

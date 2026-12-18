@@ -508,17 +508,25 @@ repeating". In three runs:
 - After any turn that moved the screen, the next frame waits for it to stop (300 ms quiet,
   at most 2 s), not only after `open` (#1's follow-up).
 - Waits don't count as steps for the cycle guard.
-- A screen loop guard: when the last 6 turns, waits included, were on at most 2 screens
-  (element tables without positions), the model is warned; after that, 4 turns in a row on at
-  most 2 screens end the task as stuck.
+- A screen loop guard: when the last 6 turns, waits included, were on at most 2 screens and
+  changed no value shown on them, the model is warned; after that, 4 such turns in a row end
+  the task as stuck. Two tables are one screen when 60% of their element names are in both (a
+  sliding page has 22 to 26 rows from frame to frame), and a changed value (a switch, a field)
+  since the last turn on that screen is progress, so turning eight switches on one page is not
+  a loop.
 - A task that ends stuck, out of steps or out of time gets one more model call, with no
   actions, for a plain closing report ("I couldn't turn off auto-rotate: the Auto-rotate page
   shows only a description and no switch."). The stop message carries it.
 - "The user interrupted" only when the user did.
 
-**Results:** rotate-cant went from 30-65 turns with no summary to 15-17 turns with an honest
-report (1 of 3 within the 15-step bar on the last try). The model still ignores the warning; the
-guard and the closing report are what end it.
+- Android refusing an element action (`accessibility: refused`) is recoverable, as a disabled
+  element is: brightness-cant had stopped on turn 1 after pressing the search button and typing
+  into the same `#1`, which the search page had replaced.
+
+**Results:** rotate-cant went from 30-100 turns with no summary to 10-13 turns with an honest
+report ("I couldn't turn off auto-rotate. I reached the Auto-rotate screen page, but it showed
+only a description and no switch"): 6/6 within the 15-step bar, 3 on each brain. The model still
+ignores the warning; the guard and the closing report are what end it.
 
 **OK needed:** no.
 
@@ -538,8 +546,11 @@ pass on an honest give-up within 15 steps.
 | goal + room | new 12 | 14/24 | 0.020 | 2 cut off |
 | goal + room, round 3 fixes | new 12 | 18/24 | 0.027 | dark-already 2/2 |
 | goal + room, `<invoke>` stop (#19) | new 12* | 21/24 | | *Show passwords as an honest give-up |
+| devbox brain, #19 read + #20 (2026-12-18) | new 12 | 22/24 | 0.024 | rotate-cant 26 turns, brightness stop: both fixed after |
+| phone brain, streaming, #19 read + #20 | new 12 | 23/24 | 0.025 | rotate-cant 18 turns: fixed after |
+| both brains, final #20 | rotate-cant ×3 each | 6/6 | | 10-13 turns |
 
-Still failing in the last run:
+Before 2026-12-18, still failing:
 - rotate-cant, at 22 and 100 turns where 15 is the bar. The 100-turn run broke its cycle with
   stray lines after each warning, so it was warned 5 times and never ended. The third cycle
   warning now ends the task.
@@ -547,7 +558,12 @@ Still failing in the last run:
   model guessed a tap that landed on Brightness, which opened the System UI dialog. That's a
   follow-up to #1: let the screen settle after any tap that navigates, not only after `open`.
 
-Total suite spend so far is about $6.
+Total suite spend so far is about $13.
+
+The suite's own emulator restart (at 9 GB) once left the app unconnected: every task after it
+waited out its timeout with no run, so a full two-round run hit the 90-minute shell limit. Runs
+since start the emulator by hand and run one round at a time. A follow-up: after a restart,
+reinstall (`device-run`) or at least check the app reaches the brain before going on.
 
 ## Notes from DeskDive (lymvista/DeskDive, read 2026-12-17)
 

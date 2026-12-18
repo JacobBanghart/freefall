@@ -148,3 +148,14 @@ def test_a_reply_that_turns_into_a_text_tool_call_keeps_its_lines_and_is_told_wh
     assert _clicks(backend) == 1 and brain.usage["pseudo_tool"] == 1
     feedback = provider.calls[1]["messages"][1].content
     assert "no tools here" in feedback and "no valid command lines" not in feedback
+
+
+def test_a_loop_with_noise_in_it_still_ends():
+    """A stray scroll breaks the cycle each time it is warned about; the
+    third cycle in one task ends it."""
+    loop = ["press enter\n", "press escape\n"] * 3 + ["scroll 1 1 0 100\n"]
+    brain, provider, _, _ = _live(loop * 6, max_turns=60)
+    _screen_moves_after_each_action(brain)
+    result = asyncio.run(brain.run("turn off auto-rotate"))
+    assert result.status == "stuck" and "warned 2 times" in result.error
+    assert result.turns == 20

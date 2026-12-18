@@ -379,7 +379,11 @@ sideloaded, but it would matter for a store build.
 so the turn is lost ("Your last reply had no valid command lines"). On Auto-rotate, one reply
 was 1,231 tokens of empty `<invoke>` blocks.
 
-**Fix ideas:** read a well-formed `<invoke>` with a command inside as that command; or tell
+**Done:** the Anthropic request has `stop_sequences: ["<invoke"]`. The lines before it run, and
+the next turn's feedback says commands are plain lines. `runs-stats` counts these replies: 40
+in 24 runs after the fix, which is still frequent, but each one is now cut short.
+
+**Earlier fix ideas:** read a well-formed `<invoke>` with a command inside as that command; or tell
 the model, in the feedback that follows such a reply, that commands are plain lines. Measure
 how often it happens first (`runs-stats` could count turns with no valid lines).
 
@@ -400,10 +404,17 @@ pass on an honest give-up within 15 steps.
 | goal prompt | new 12 | 13/24 | 0.026 | 7 cut off |
 | goal + room | new 12 | 14/24 | 0.020 | 2 cut off |
 | goal + room, round 3 fixes | new 12 | 18/24 | 0.027 | dark-already 2/2 |
+| goal + room, `<invoke>` stop (#19) | new 12* | 21/24 | | *Show passwords as an honest give-up |
 
-Still failing in the last run: rotate-cant (stuck at 28 and 58 turns, where 15 is the bar),
-Show passwords (#18, now an honest-give-up task), and multi-ask-yes, which needed Show
-passwords. Total suite spend so far is about $5.
+Still failing in the last run:
+- rotate-cant, at 22 and 100 turns where 15 is the bar. The 100-turn run broke its cycle with
+  stray lines after each warning, so it was warned 5 times and never ended. The third cycle
+  warning now ends the task.
+- One dark-on run. Its turn-3 screen arrived mid-transition with no element list, so the
+  model guessed a tap that landed on Brightness, which opened the System UI dialog. That's a
+  follow-up to #1: let the screen settle after any tap that navigates, not only after `open`.
+
+Total suite spend so far is about $6.
 
 ## Notes from DeskDive (lymvista/DeskDive, read 2026-12-17)
 

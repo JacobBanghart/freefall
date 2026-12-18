@@ -65,6 +65,9 @@ OPEN_SETTLE_MAX_S = 2.0
 # times in a row get a warning, then end as stuck two rounds later.
 CYCLE_PERIODS = (2, 3)
 CYCLE_ROUNDS = 3
+# A loop with noise in it (a refused line, a scroll, a double press) breaks
+# the cycle and starts it again: the third warning in one task ends it.
+CYCLE_MAX_WARNINGS = 3
 
 
 def _redact_typed(line: str) -> str:
@@ -379,6 +382,7 @@ class Brain:
         # in that history the planner was last warned about a cycle.
         self._action_history: list[tuple[str, ...]] = []
         self._cycle_warned_at: int | None = None
+        self._cycle_warnings = 0
         self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
         # Areas (changed_rect) that changed on their own during this task, not
         # right after an action: a video, a ticker, an animated ad.
@@ -1674,7 +1678,14 @@ class Brain:
             return False
         rounds = [" then ".join(a) for a in self._action_history[-p:]]
         shown = [" then ".join(_redact_typed(x) for x in a) for a in self._action_history[-p:]]
+        if self._cycle_warned_at is None and self._cycle_warnings + 1 >= CYCLE_MAX_WARNINGS:
+            result.status = "stuck"
+            result.error = (
+                f"went round the same {p} steps again, warned {self._cycle_warnings} times: {' / '.join(shown)}"[:300]
+            )
+            return True
         if self._cycle_warned_at is None:
+            self._cycle_warnings += 1
             self._cycle_warned_at = len(self._action_history)
             self._log("cycle_warned", period=p)
             self.feedback.append(

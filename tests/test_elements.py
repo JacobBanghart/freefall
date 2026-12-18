@@ -421,3 +421,27 @@ def test_client_clock_mapping_needs_both_clocks():
     assert client_to_session(None, f) is None
     assert client_to_session(4.5, None) is None
     assert client_to_session(4.5, Frame(b"", 1, 1, 10.0)) is None
+
+
+def test_a_tap_that_leaves_the_app_stops_with_a_reason_the_user_can_read(monkeypatch):
+    """The client sends no frames while something outside the app it may act
+    in is in front (Android's brightness dialog, another app): the stop says
+    so, not just that frames stopped."""
+    planner = FakeProvider(script=["press #2\n"])
+    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("freefall.server.dispatch.FRESH_FRAME_WAIT_S", 0.1)
+
+    async def run():
+        async with client(decider="fake") as (ws, s):
+            await send(ws, "ax.elements", **payload(FIELD, SEARCH))
+            await asyncio.sleep(0.05)
+            await send(ws, "input.text.append", text="press search")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            await send(
+                ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=False, error="stale_target")]
+            )
+            err = await until(ws, "error")
+            assert err["code"] == "stopped"
+            assert "press #2" in err["message"] and "outside the app" in err["message"]
+
+    asyncio.run(run())

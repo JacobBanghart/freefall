@@ -29,7 +29,13 @@ use ferrotwin_accessibility as a11y;
 /// would leave "the app".
 const COMPANIONS: &[(&str, &[&str])] = &[(
     "com.android.settings",
-    &["com.google.android.settings.intelligence", "com.android.settings.intelligence"],
+    &[
+        "com.google.android.settings.intelligence",
+        "com.android.settings.intelligence",
+        // Security & privacy (Safety Center) and the permission pages.
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller",
+    ],
 )];
 
 /// The packages one app's reach covers: the app and its companions.
@@ -1034,10 +1040,11 @@ mod tests {
     #[test]
     fn settings_search_is_part_of_settings() {
         assert!(of_app("com.android.settings", "com.google.android.settings.intelligence"));
+        assert!(of_app("com.android.settings", "com.google.android.permissioncontroller"));
         assert!(of_app("com.example", "com.example"));
         assert!(!of_app("com.example", "com.google.android.settings.intelligence"));
         assert_eq!(app_packages("com.example"), vec!["com.example".to_string()]);
-        assert_eq!(app_packages("com.android.settings").len(), 3);
+        assert_eq!(app_packages("com.android.settings").len(), 5);
     }
 
     #[test]

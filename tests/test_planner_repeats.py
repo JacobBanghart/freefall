@@ -106,3 +106,32 @@ def test_app_skips_just_the_repeated_line_and_finishes_the_check(rest):
             await s.close()
 
     asyncio.run(run())
+
+
+def test_going_back_and_forth_gets_a_warning_then_ends_as_stuck():
+    """Open a page, back out, open it again: the screen moves every turn, so
+    the repeat guard never fires. The cycle guard warns after three rounds
+    and ends the run two rounds after that."""
+    brain, provider, backend, _ = _live(["press enter\n", "press escape\n"] * 10, max_turns=20)
+    _screen_moves_after_each_action(brain)
+    result = asyncio.run(brain.run("turn off auto-rotate"))
+    assert result.status == "stuck" and result.turns == 10
+    assert "same 2 steps" in result.error and "press enter" in result.error
+    warned = [i for i, c in enumerate(provider.calls) if "gone round the same 2 steps" in c["messages"][1].content]
+    assert warned and warned[0] == 6
+
+
+def test_a_cycle_with_typing_keeps_the_text_out_of_the_error():
+    brain, _, _, _ = _live(['type "secret words"\n', "press escape\n", "press enter\n"] * 6, max_turns=30)
+    _screen_moves_after_each_action(brain)
+    result = asyncio.run(brain.run("search"))
+    assert result.status == "stuck" and "same 3 steps" in result.error
+    assert "secret words" not in result.error and "type [redacted]" in result.error
+
+
+def test_steps_that_move_on_are_not_a_cycle():
+    pages = [f"click {x} 10\n" for x in range(1, 9)] + ['done "finished"\n']
+    brain, _, _, _ = _live(pages, max_turns=12)
+    _screen_moves_after_each_action(brain)
+    result = asyncio.run(brain.run("finish the setup wizard"))
+    assert result.status != "stuck"

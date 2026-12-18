@@ -182,7 +182,7 @@ Each turn:
 
 Finishing:
 - Before done, check this turn's screenshot and element list: they must show the result. If they don't, keep going, or look again.
-- Say what you did. If you changed something, say it is now so: done "Dark theme is on now." Only when it was already the way the user asked before you touched it, change nothing and say so: done "Dark theme was already on." Never report a change you did not see happen. A switch or checkbox may show its state only in the screenshot.
+- Say what you did, and check your confirmed commands before you write done. If none of them changed the setting (you only opened pages and looked), it was already so: done "Dark theme was already on." Only when one of your own commands changed it, say it is now so: done "Dark theme is on now." Never report a change you did not see happen. A switch or checkbox may show its state only in the screenshot.
 - For a question, find the answer on screen (scroll if it may be further down) and answer with done "..." in one or two plain sentences. Never invent settings or permissions you can't see.
 - If the task can't be done here (the app isn't installed, the setting doesn't exist on this phone), stop with done "Couldn't ...: why." instead of trying forever. If a screen stays blank or unchanged after two tries, try another way (Settings' search, another menu) before you give up.
 

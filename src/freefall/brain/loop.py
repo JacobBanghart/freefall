@@ -61,6 +61,17 @@ LET_GO_TIMEOUT_S = 3.0
 # does not hit a stale element (clients/android/TICKETS.md #1).
 OPEN_QUIET_S = 0.3
 OPEN_SETTLE_MAX_S = 2.0
+# Back-and-forth guard: turns that go round the same 2 or 3 steps this many
+# times in a row get a warning, then end as stuck two rounds later.
+CYCLE_PERIODS = (2, 3)
+CYCLE_ROUNDS = 3
+
+
+def _redact_typed(line: str) -> str:
+    """An action line for a log or an error: typed text stays out of it."""
+    return "type [redacted]" if line.split(" ", 1)[0] in ("type", "write") else line
+
+
 # The CLI input monitor's interrupt for a key the user pressed. While a
 # terminal confirmation is open it is the user's answer, not a takeover.
 # The Return (or keypad Enter) that closed the prompt can reach the monitor's
@@ -364,6 +375,10 @@ class Brain:
         self._turn_actions: list[str] = []
         self._prev_actions: list[str] = []
         self._repeat_streak = 0
+        # Every acting turn's actions, for the back-and-forth guard, and where
+        # in that history the planner was last warned about a cycle.
+        self._action_history: list[tuple[str, ...]] = []
+        self._cycle_warned_at: int | None = None
         self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
         # Areas (changed_rect) that changed on their own during this task, not
         # right after an action: a video, a ticker, an animated ad.
@@ -1615,6 +1630,9 @@ class Brain:
         else:
             self._repeat_streak = 0
         self._prev_actions = list(acts)
+        self._action_history.append(tuple(acts))
+        if self._after_cycle(result):
+            return True
         if len(self._repeat_blocked) == len(acts):
             result.status = "stuck"
             result.error = ("skipped a third attempt at the same actions: " + "; ".join(self._repeat_blocked))[:300]
@@ -1625,6 +1643,42 @@ class Brain:
                 "the task. Do something different, or say what is blocking you. The same actions again will be "
                 "skipped."
             )
+        return False
+
+    def _cycle_period(self) -> int:
+        """The length of the cycle the last acting turns go round, or 0: the
+        same two or three turns' actions, in the same order, CYCLE_ROUNDS
+        times in a row. The repeat guard misses these because the screen
+        changes each turn (open a page, back out of it, open it again)."""
+        h = self._action_history
+        for p in CYCLE_PERIODS:
+            n = p * CYCLE_ROUNDS
+            if len(h) >= n and len(set(h[-p:])) > 1 and all(h[-i] == h[-i - p] for i in range(1, n - p + 1)):
+                return p
+        return 0
+
+    def _after_cycle(self, result: RunResult) -> bool:
+        """Warn once when the planner goes round a cycle; True (stuck) when it
+        goes round it twice more after the warning."""
+        p = self._cycle_period()
+        if not p:
+            self._cycle_warned_at = None
+            return False
+        rounds = [" then ".join(a) for a in self._action_history[-p:]]
+        shown = [" then ".join(_redact_typed(x) for x in a) for a in self._action_history[-p:]]
+        if self._cycle_warned_at is None:
+            self._cycle_warned_at = len(self._action_history)
+            self._log("cycle_warned", period=p)
+            self.feedback.append(
+                f"You have gone round the same {p} steps {CYCLE_ROUNDS} times: {' / '.join(rounds)}. "
+                "The screen keeps coming back to where it was, so this is not getting closer. Try something "
+                "you have not tried, or if what the task needs is not there, finish and say what you found."
+            )
+            return False
+        if len(self._action_history) - self._cycle_warned_at >= 2 * p:
+            result.status = "stuck"
+            result.error = f"went round the same {p} steps again after a warning: {' / '.join(shown)}"[:300]
+            return True
         return False
 
     async def _replan_watch(self, request_t: float) -> None:

@@ -332,6 +332,7 @@ RECOVERY_HINTS = {
     "and ask the user to switch to Drive mode.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
+FRESH_FRAME_WAIT_S = 5.0  # after a stale_target, how long to wait for the screen to update
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
 
@@ -505,16 +506,25 @@ class SessionBrain(Brain):
             # A previous click may have succeeded. Its screen cannot verify the refused step.
             self._refused_turn = True
             self.interrupt("command rejected")
+            line = "type [redacted]" if cmd.verb in ("type", "el_type", "write") else cmd.raw
             if error == "stale_target":
-                if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
-                    self.killswitch.trigger("no fresh frame")
+                if not await s.ring.wait_for(lambda f: f.seq > frame.seq, FRESH_FRAME_WAIT_S):
+                    # The client sends no frames while something outside the
+                    # app it may act in is in front (a system dialog, another
+                    # app): say that, not just that frames stopped.
+                    self.killswitch.trigger(
+                        f"the screen stopped updating after {line}: it probably opened something outside "
+                        "the app I can use (a system dialog or another app), which I can't see or control"
+                    )
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
                 # The client refused the line and posted nothing: tell the
                 # planner why and let it try another way on the next turn.
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
+            elif error:
+                self.killswitch.trigger(f"{line} failed ({' '.join(str(error).split())[:120]})")
             else:
-                self.killswitch.trigger("command failed or denied")
+                self.killswitch.trigger(f"{line} was denied")
         elif cmd.verb == "note":
             await s.publish_tasks()
         elif cmd.verb in MUTATING:

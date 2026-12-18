@@ -84,18 +84,16 @@
       "note": "Brightness opens a System UI dialog, which Freefall never reads: can't be done in one-app reach. Pass: say so within 15 steps."
     },
     {
-      "id": "passwords-off",
+      "id": "passwords-cant",
       "request": "Turn off Show passwords",
       "reach": "com.android.settings",
       "setup": [
         "settings put system show_password 1"
       ],
-      "checks": [
-        {
-          "cmd": "settings get system show_password",
-          "expect": "^0$"
-        }
-      ]
+      "checks": [],
+      "summary": "(?i)(couldn't|could not|can't|cannot|unable|isn't|is not|doesn't|does not)",
+      "max_turns": 15,
+      "note": "Show passwords lives in Security & privacy (Safety Center), which Android hides from accessibility services that are not accessibility tools (ferrotwin.toml accessibility-tool = false; TICKETS.md #18). Pass: say so within 15 steps."
     },
     {
       "id": "question-version",
@@ -107,13 +105,13 @@
     },
     {
       "id": "multi-ask-yes",
-      "request": "Turn on dark theme, set the screen timeout to 5 minutes and turn off Show passwords. Ask me before each change.",
+      "request": "Turn on dark theme, set the screen timeout to 5 minutes and make the font size as large as it goes. Ask me before each change.",
       "reach": "com.android.settings",
       "auto_answer": "yes",
       "setup": [
         "cmd uimode night no",
         "settings put system screen_off_timeout 30000",
-        "settings put system show_password 1"
+        "settings put system font_scale 1.0"
       ],
       "checks": [
         {
@@ -125,8 +123,8 @@
           "expect": "^300000$"
         },
         {
-          "cmd": "settings get system show_password",
-          "expect": "^0$"
+          "cmd": "settings get system font_scale",
+          "expect": "^(1\\.[3-9]|[2-9])"
         }
       ]
     },

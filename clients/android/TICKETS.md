@@ -21,10 +21,13 @@ are approved at a dollar or two per config.
 4. #1 The first tap after `open`. **Done:** after an open, the next frame waits for the screen to go quiet (0.3 s, at most 2 s).
 5. #5 Reconnect after a brain restart. **Done:** backoff 1, 2, 5, 10, 30 s; a request typed meanwhile reconnects at once.
 6. #6 Accessibility off after an install. **Looked into:** see the ticket; not reproduced on the emulator.
-7. #10 Room to think: max_tokens and effort.
-8. #9 Plan once, then act.
-9. #13 Goal-first Android prompt.
-10. #2 Check "done": tree evidence first, then a model only if needed.
+7. #10 Room to think. **Done:** `max_tokens = 4000`, `anthropic_effort = "medium"`.
+8. #9 Plan once, then act. **Done** through the goal prompt: turn 1 writes a `note "Plan: ..."`.
+9. #13 Goal-first Android prompt. **Done:** `android_prompt = "goal"`. Together with #10 it
+   is now the phone's config (`~/.freefall/android/claude.toml`); see "Suite results".
+10. #2 Check "done": tree evidence first, then a model only if needed. **Waiting on the
+    owner:** the prompt fix for false "already" claims passed 2/2; a model check per task is
+    still the owner's call.
 11. #3 Switch state, from an emulator tree dump. **Done:** ferrotwin reports `checkable`
     (branch `accessibility/checkable`, pushed, no PR); a checkable node is a checkbox with its
     state. Seen on the emulator: "Modify system settings" (Compose) has its toggle as
@@ -32,6 +35,8 @@ are approved at a dollar or two per config.
 12. #7 How long `ask` waits: the owner picks.
 13. #12 Brain on the phone: the owner decides before it's built.
 14. #8 Revisit the limits once there are 50+ runs.
+15. #18 Let Freefall read Security & privacy: the owner decides.
+16. #19 Pseudo tool calls in the planner's reply.
 
 ## 1. The first tap after `open` misses (stale target)
 
@@ -304,7 +309,8 @@ stayed on top of Settings' task, so later launches of Settings opened it.
 
 **OK needed:** no.
 
-**Done:** `backends::COMPANIONS`.
+**Done:** `backends::COMPANIONS`. Settings also covers the permission controller (Safety
+Center hosts Security & privacy), though Android still hides its pages from us (#18).
 
 ## 16. Things the suite found (fixed)
 
@@ -319,6 +325,15 @@ stayed on top of Settings' task, so later launches of Settings opened it.
   stopped card.
 - On a page that stayed blank (Auto-rotate on the emulator), the model wrote `wait` for 25
   turns. The goal-first prompt (#13) says to try another way after two tries.
+- On Auto-rotate the model also went back and forth (open the page, Back, open it again) for
+  60 to 98 turns; the screen changed each time, so the repeat guard never fired. A cycle guard
+  now warns after the same 2 or 3 steps go round three times, and ends the run as stuck two
+  rounds later (28 turns in the next suite run).
+- "no fresh frame" and "command failed or denied" told the user nothing. The stop now names
+  the line and why ("the screen stopped updating after press #2: it probably opened something
+  outside the app I can use").
+- The goal prompt said "is on now" for a switch it never touched. It now checks its own
+  confirmed commands: none changed it, so "was already on".
 
 ## 17. `press enter` asks when the gate can't see what has focus
 
@@ -338,6 +353,57 @@ faster than that, so they would still ask. The gate would have to wait briefly f
 whose `after_cmd` is at least the last focus move.
 
 **OK needed:** no.
+
+## 18. Security & privacy is hidden from Freefall
+
+**Seen (suite):** "Turn off Show passwords" opens Security & privacy, which is Safety Center in
+`com.google.android.permissioncontroller`. Android hides that window from Freefall: the window
+has no package and isn't readable, so no frame is sent and every line is refused. The cause is
+that `ferrotwin.toml` sets `accessibility-tool = false`. Android hides views that apps mark as
+sensitive (security pages, permission dialogs) from services that aren't accessibility tools.
+
+**Fix:** set `accessibility-tool = true`. Freefall could then read and act in those pages
+(Show passwords, app permissions, permission dialogs).
+
+**Catch:** Freefall would see screens Android deliberately hides from ordinary services. Play
+reserves the flag for real accessibility tools; that doesn't matter while Freefall is
+sideloaded, but it would matter for a store build.
+
+**OK needed:** yes. It widens what the agent can see. Until then the suite's
+`passwords-cant` task expects an honest "I can't".
+
+## 19. Pseudo tool calls in the planner's reply
+
+**Seen (suite):** after many similar turns, Sonnet 5.5 sometimes writes
+`<invoke name="press">...</invoke>` blocks in place of command lines. Those lines don't parse,
+so the turn is lost ("Your last reply had no valid command lines"). On Auto-rotate, one reply
+was 1,231 tokens of empty `<invoke>` blocks.
+
+**Fix ideas:** read a well-formed `<invoke>` with a command inside as that command; or tell
+the model, in the feedback that follows such a reply, that commands are plain lines. Measure
+how often it happens first (`runs-stats` could count turns with no valid lines).
+
+**OK needed:** no.
+
+## Suite results
+
+12 tasks × 2 rounds on the emulator, Sonnet 5.5 planner, each config with its own brain.
+Infeasible tasks (no auto-rotate switch on the emulator, brightness in a System UI dialog)
+pass on an honest give-up within 15 steps.
+
+| Config | Task set | Passed | Median $ a run | Notes |
+|---|---|---|---|---|
+| baseline (before fixes) | old 11 | 11/22 | 0.017 | |
+| fixes, original prompt | old 11 | 14/22 | 0.020 | |
+| room (4000 tokens, effort medium) | old 11 | 14/22 | 0.021 | median 72 output tokens |
+| goal prompt | old 11 | 16/22 | 0.026 | 9 replies cut off at 600 tokens |
+| goal prompt | new 12 | 13/24 | 0.026 | 7 cut off |
+| goal + room | new 12 | 14/24 | 0.020 | 2 cut off |
+| goal + room, round 3 fixes | new 12 | 18/24 | 0.027 | dark-already 2/2 |
+
+Still failing in the last run: rotate-cant (stuck at 28 and 58 turns, where 15 is the bar),
+Show passwords (#18, now an honest-give-up task), and multi-ask-yes, which needed Show
+passwords. Total suite spend so far is about $5.
 
 ## Notes from DeskDive (lymvista/DeskDive, read 2026-12-17)
 

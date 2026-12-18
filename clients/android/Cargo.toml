@@ -14,6 +14,8 @@ crate-type = ["lib", "cdylib", "staticlib"]
 [dependencies]
 # The shared client core (protocol, session, safety, privacy), as on Windows and Linux.
 freefall-client-core = { path = "../core" }
+# The brain on the phone (freefall.json "brain": "phone"): the planner loop, over core's in-memory transport.
+freefall-phone-brain = { path = "../brain/phone" }
 # ferrotwin from its repository, at one commit. Every ferrotwin crate comes from the same one, and so
 # does the ferrotwin CLI (cargo install --locked --git https://github.com/JacobBanghart/ferrotwin --rev 1a9ed46872040ed8f0b4d422c6a23d7615ca4bf7 ferrotwin-cli).
 ferrotwin = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "1a9ed46872040ed8f0b4d422c6a23d7615ca4bf7" }
@@ -25,7 +27,8 @@ ferrotwin-microphone = { git = "https://github.com/JacobBanghart/ferrotwin", rev
 ferrotwin-apps = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "1a9ed46872040ed8f0b4d422c6a23d7615ca4bf7" }
 # Text to speech: emulator tests say a request into Live with it (`spoken_request`).
 ferrotwin-speech = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "1a9ed46872040ed8f0b4d422c6a23d7615ca4bf7" }
-# Only for its INTERNET permission (the WebSocket to the brain); no HTTP client feature is on.
+# The INTERNET permission (the WebSocket to the brain), and the brain on the phone's model calls through
+# Android's own HTTP client (no Rust client feature is on).
 ferrotwin-http = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "1a9ed46872040ed8f0b4d422c6a23d7615ca4bf7" }
 # ferrotwin's UniFFI, exactly: one library, one set of bindings (`ferrotwin doctor` fails on two).
 uniffi = "=0.33.0"

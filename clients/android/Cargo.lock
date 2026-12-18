@@ -121,12 +121,27 @@ dependencies = [
 
 [[package]]
 name = "bit-set"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3"
+dependencies = [
+ "bit-vec 0.8.0",
+]
+
+[[package]]
+name = "bit-set"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09ec2f926cc3060f09db9ebc5b52823d85268d24bb917e472c0c4bea35780a7d"
 dependencies = [
- "bit-vec",
+ "bit-vec 0.9.1",
 ]
+
+[[package]]
+name = "bit-vec"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
 
 [[package]]
 name = "bit-vec"
@@ -307,6 +322,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fancy-regex"
+version = "0.20.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a2e16b9a584b602f1e0e5e22c30ca0906786088c27500653e432d086def8b53"
+dependencies = [
+ "bit-set 0.8.0",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -412,6 +438,7 @@ dependencies = [
  "ferrotwin-microphone",
  "ferrotwin-speech",
  "freefall-client-core",
+ "freefall-phone-brain",
  "libc",
  "log",
  "serde_json",
@@ -429,11 +456,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "freefall-gate"
+version = "0.2.0"
+dependencies = [
+ "fancy-regex",
+ "freefall-lines",
+ "freefall-pycompat",
+ "regex",
+]
+
+[[package]]
+name = "freefall-lines"
+version = "0.2.0"
+dependencies = [
+ "freefall-pycompat",
+ "serde_json",
+]
+
+[[package]]
+name = "freefall-phone-brain"
+version = "0.2.0"
+dependencies = [
+ "freefall-client-core",
+ "freefall-gate",
+ "freefall-lines",
+ "freefall-pycompat",
+ "serde_json",
+]
+
+[[package]]
 name = "freefall-protocol"
 version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "freefall-pycompat"
+version = "0.2.0"
+dependencies = [
+ "fancy-regex",
 ]
 
 [[package]]
@@ -615,7 +678,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd0dd362bf26c0ffdd143df6da66a25d287e196eff482f117771010b207ad163"
 dependencies = [
  "arrayvec",
- "bit-set",
+ "bit-set 0.10.0",
  "bitflags",
  "cfg-if",
  "cfg_aliases",

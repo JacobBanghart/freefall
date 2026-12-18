@@ -11,10 +11,11 @@ use freefall_client_core::privacy::CaptureScope;
 use freefall_client_core::protocol::brain::Speaker;
 use freefall_client_core::protocol::{BrainEvent, Mode};
 use freefall_client_core::safety::ConfirmPolicy;
-use freefall_client_core::transport::WsTransport;
+use freefall_client_core::transport::{Transport, WsTransport, mem_pair};
 use freefall_client_core::{Client, ClientConfig};
 
 use crate::backends::{self, Reach, Shared};
+use crate::claude::Claude;
 use crate::memory::Memory;
 use crate::voice::{self, Player};
 
@@ -23,8 +24,13 @@ pub const APP_ID: &str = "dev.freefall.android";
 
 pub const CLIENT_NAME: &str = concat!("freefall-android/", env!("CARGO_PKG_VERSION"));
 
-#[derive(Debug, Clone)]
+/// `brain` that runs the brain on the phone itself (TICKETS.md #12): no
+/// devbox, the model is called from here with `anthropic_key`.
+pub const PHONE_BRAIN: &str = "phone";
+
+#[derive(Clone)]
 pub struct Settings {
+    /// The brain's WebSocket URL, or [`PHONE_BRAIN`].
     pub brain: String,
     /// One app (its package) or the whole phone, and the name the brain
     /// sees for it.
@@ -38,6 +44,9 @@ pub struct Settings {
     /// The brain's session token (`freefall serve --token-file`): needed for
     /// a brain at a Tailscale address. Never shown or logged.
     pub token: Option<String>,
+    /// The Anthropic API key the brain on the phone calls its model with
+    /// (freefall.json `anthropic_key`). Never shown or logged.
+    pub anthropic_key: Option<String>,
     /// Bring the bound app forward when the session starts. Off when Live
     /// starts first: the microphone must start while Freefall is on screen
     /// (Android refuses it from the background), then `Cmd::OpenApp`.
@@ -46,6 +55,25 @@ pub struct Settings {
     /// Approve/Deny at once instead of waiting for a tap. Yes approves all;
     /// no denies the model's questions and approves the gate's line checks.
     pub auto_answer: Option<bool>,
+}
+
+/// Settings in a log line: the token and the key never are.
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let hidden = |v: &Option<String>| if v.is_some() { "[hidden]" } else { "none" };
+        f.debug_struct("Settings")
+            .field("brain", &self.brain)
+            .field("reach", &self.reach)
+            .field("label", &self.label)
+            .field("mode", &self.mode)
+            .field("live_provider", &self.live_provider)
+            .field("speak", &self.speak)
+            .field("token", &hidden(&self.token))
+            .field("anthropic_key", &hidden(&self.anthropic_key))
+            .field("open_app", &self.open_app)
+            .field("auto_answer", &self.auto_answer)
+            .finish()
+    }
 }
 
 /// What the UI sends the session.
@@ -189,9 +217,41 @@ fn run(
         binding: shared.binding,
         name: s.label.clone(),
     };
+    if s.brain == PHONE_BRAIN {
+        let key = s
+            .anthropic_key
+            .clone()
+            .filter(|k| !k.trim().is_empty())
+            .ok_or("the brain on the phone needs \"anthropic_key\" in freefall.json")?;
+        ui(Update::Status("Starting the brain on the phone".into()));
+        let (client_end, brain_end) = mem_pair();
+        let brain_cfg = freefall_phone_brain::Config {
+            runs_dir: Some(ferrotwin::platform::data_dir().join("runs")),
+            ..Default::default()
+        };
+        // Not joined: it ends when this session's end of the pair is dropped,
+        // after a model call in flight returns.
+        freefall_phone_brain::spawn(brain_end, Claude::new(key.trim().to_string()), brain_cfg);
+        let c = Client::new(cfg, client_end, b);
+        return session(c, shared, s, cmds, confirms, ui, connected, text);
+    }
     ui(Update::Status(format!("Connecting to {}", s.brain)));
     let t = WsTransport::connect_with_token(&s.brain, s.token.as_deref(), Duration::from_secs(5))?;
-    let mut c = Client::new(cfg, t, b);
+    session(Client::new(cfg, t, b), shared, s, cmds, confirms, ui, connected, text)
+}
+
+/// One session on `c`, over the network or with the brain on the phone.
+#[allow(clippy::too_many_arguments)]
+fn session<T: Transport>(
+    mut c: Client<T>,
+    shared: Shared,
+    s: &Settings,
+    cmds: &Receiver<Cmd>,
+    confirms: &Receiver<bool>,
+    ui: &impl Fn(Update),
+    connected: &mut bool,
+    text: Option<String>,
+) -> Result<(), String> {
     let created = c.start(Duration::from_secs(5))?;
     *connected = true;
     // What the user was doing before this connection (or this app update).

@@ -25,6 +25,7 @@ use serde_json::Value;
 pub mod agent;
 pub mod audio;
 pub mod backends;
+pub mod claude;
 pub mod memory;
 pub mod voice;
 
@@ -94,7 +95,9 @@ pub fn start() {
 /// run-as` on a debug build), for repeatable emulator runs:
 /// `{"brain": "...", "package": "...", "mode": "dry-run", "request": "...",
 /// "autostart": true, "live": false, "recording": "request.wav", "provider": "...",
-/// "speak": true, "token": "..."}`. The token stays in the app's private files.
+/// "speak": true, "token": "...", "anthropic_key": "..."}`. `"brain": "phone"` runs
+/// the brain on the phone with `anthropic_key`. The token and the key stay in
+/// the app's private files.
 fn read_config() -> Option<Value> {
     let path = ferrotwin::platform::data_dir().join("freefall.json");
     let text = std::fs::read_to_string(path).ok()?;
@@ -299,6 +302,9 @@ ferrotwin::screen! {
         /// From freefall.json `"token"`: the brain's session token, for a brain at a
         /// Tailscale address. Not shown on screen (no field types it in yet).
         token: String,
+        /// From freefall.json `"anthropic_key"`: the key the brain on the phone
+        /// (`"brain": "phone"`) calls its model with. Never shown or logged.
+        anthropic_key: String,
         autostart_request: String,
         autostart_live: bool,
         configured: bool,
@@ -385,6 +391,7 @@ ferrotwin::screen! {
                 live_provider: (!self.provider.is_empty()).then(|| self.provider.clone()),
                 speak: !self.silent,
                 token: (!self.token.is_empty()).then(|| self.token.clone()),
+                anthropic_key: (!self.anthropic_key.is_empty()).then(|| self.anthropic_key.clone()),
                 open_app,
                 auto_answer: match self.auto_answer.as_str() {
                     "yes" => Some(true),
@@ -638,6 +645,7 @@ impl Home {
         self.provider = s("provider").unwrap_or_default();
         self.silent = cfg.get("speak").and_then(Value::as_bool) == Some(false);
         self.token = s("token").unwrap_or_default();
+        self.anthropic_key = s("anthropic_key").unwrap_or_default();
         if cfg.get("autostart").and_then(Value::as_bool) == Some(true) {
             self.autostart_request = s("request").unwrap_or_default();
             self.autostart_live = cfg.get("live").and_then(Value::as_bool) == Some(true);

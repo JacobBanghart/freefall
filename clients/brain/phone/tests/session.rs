@@ -313,9 +313,9 @@ fn a_typed_line_runs_without_asking_even_in_a_sending_task() {
 }
 
 #[test]
-fn a_tap_on_send_asks_and_no_skips_it() {
+fn a_no_to_a_tap_on_send_stops_the_task() {
     let mut s = Setup::new("reply to Bob", |n, _| match n {
-        0 => "press #2".into(),
+        0 => "press #2\npress #1".into(),
         _ => "done \"did not send\"".into(),
     });
     s.tree = vec![button("Reply", 100), button("Send", 200)];
@@ -323,15 +323,28 @@ fn a_tap_on_send_asks_and_no_skips_it() {
     let run = s.run();
     assert_eq!(run.confirms, ["press #2 (button \"Send\")"]);
     assert!(run.commands().is_empty(), "nothing ran: {:?}", run.commands());
-    assert!(
-        run.user(1).contains("The user said no to: press #2."),
-        "{}",
-        run.user(1)
+    assert_eq!(run.calls.len(), 1, "no turn after the no");
+    // As the devbox session says it (dispatch.py): stopped, "{line} was denied".
+    assert_eq!(run.ended().0, "stopped");
+    assert_eq!(
+        run.errors(),
+        [("stopped".to_string(), "Task stopped: press #2 was denied".to_string())]
     );
-    assert!(
-        run.user(1)
-            .contains("press #2 (denied: risk 1.00 >= 0.6 (not confirmed))")
-    );
+    let done = run.run_done();
+    assert_eq!(done["status"], "stopped");
+    assert_eq!(done["summary"], "press #2 was denied");
+}
+
+#[test]
+fn a_no_to_ask_goes_on() {
+    let mut s = Setup::new("clear my notifications", |n, _| match n {
+        0 => "ask \"Clear all 12 notifications?\"".into(),
+        _ => "done \"left them\"".into(),
+    });
+    s.approve = false;
+    let run = s.run();
+    assert_eq!(run.confirms, ["Clear all 12 notifications?"]);
+    assert!(run.user(1).contains("they answered no (or no answer)"), "{}", run.user(1));
     assert_eq!(run.ended().0, "done");
 }
 

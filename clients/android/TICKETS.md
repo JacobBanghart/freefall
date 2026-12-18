@@ -282,8 +282,9 @@ The app calls Claude with ferrotwin-http. It's selected with freefall.json `"bra
 
 **Left out for now:** streaming (each reply comes whole before its lines run), Live and voice,
 inspect, point, draw and copy, several tasks at once, app notes, early done, and the remote risk
-decider. One difference on purpose: a "no" to a gated line skips that line and the task goes on
-(Python stops).
+decider. A "no" to a gated line stops the task as Python does ("press #2 was denied"; a "no" to
+`ask` still goes on). One difference left: a line the gate denies outright gets feedback and the
+turn after it (two in a row at most), where Python stops.
 
 **Results (emulator, same build, same config, 2 × 12 tasks):**
 

@@ -98,6 +98,15 @@ fn redact_typed(line: &str) -> String {
     }
 }
 
+/// The line as a stop reason names it: typed text redacted (dispatch.py).
+fn redact_line(cmd: &Command) -> String {
+    if ["type", "el_type", "write"].contains(&cmd.verb.as_str()) {
+        "type [redacted]".into()
+    } else {
+        cmd.raw.clone()
+    }
+}
+
 /// A client refusal the planner can work around, and how (`RECOVERY_HINTS`).
 fn recovery_hint(code: &str) -> Option<&'static str> {
     Some(match code {
@@ -681,15 +690,12 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                     return Flow::Stop(String::new());
                 }
                 if !yes {
-                    // The user's no: that line is skipped, the task goes on.
+                    // The user's no stops the task, as the session's dispatch
+                    // does (a no to `ask` goes on: see `ask`).
                     self.focus = None;
                     self.done_summary = None;
                     self.confirmed.push(format!("{w} (denied: {reason} (not confirmed))"));
-                    self.feedback.push(format!(
-                        "The user said no to: {w}. Don't do it another way; go on with the rest of the task, \
-                         or done if nothing is left."
-                    ));
-                    return Flow::EndTurn;
+                    return Flow::Stop(format!("{} was denied", redact_line(&cmd)));
                 }
             }
             Verdict::Allow(_) => {}
@@ -1027,5 +1033,24 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
         self.w.emit(ev::TASK_UPDATED, state);
         self.w
             .set_label(if o.status == "cancelled" { "Paused" } else { "Listening" });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_denied_line_hides_typed_text() {
+        let line = |raw: &str| match LineParser::new(Some(1080), Some(2400), PIXELS, None, false)
+            .unwrap()
+            .feed(&format!("{raw}\n"))
+            .pop()
+        {
+            Some(Parsed::Command(c)) => redact_line(&c),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(line("type \"my secret\""), "type [redacted]");
+        assert_eq!(line("press enter"), "press enter");
     }
 }

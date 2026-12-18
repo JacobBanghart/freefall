@@ -179,7 +179,24 @@ def run_dones(runs: Path) -> dict[tuple[str, int], dict]:
     return done
 
 
-def start_task(serial: str, task: dict, scratch: Path) -> None:
+def device_run_dones(serial: str, runs: Path) -> dict[tuple[str, int], dict]:
+    """The phone brain's run records (TICKETS.md #12), copied from the app's
+    data dir into `runs` so runs-stats reads them too; then their run_dones."""
+    names = shell(serial, f"run-as {PKG} sh -c 'ls files/runs 2>/dev/null'").split()
+    for name in names:
+        if not name.endswith(".jsonl"):
+            continue
+        text = subprocess.run(
+            [ADB, "-s", serial, "exec-out", "run-as", PKG, "cat", f"files/runs/{name}"],
+            capture_output=True,
+            text=True,
+        ).stdout
+        if text:
+            (runs / f"phone-{name}").write_text(text)
+    return run_dones(runs)
+
+
+def start_task(serial: str, task: dict, scratch: Path, phone_key: str | None = None) -> None:
     # Back to a known state: Home, the app not running, its memory gone. `am kill`
     # leaves it running (its accessibility service is bound), so force-stop it, which
     # turns that service off: ensure_accessibility turns it back on. Emulators only.
@@ -202,9 +219,15 @@ def start_task(serial: str, task: dict, scratch: Path) -> None:
         "request": task["request"],
         "auto_answer": task.get("auto_answer", "yes"),
     }
+    if phone_key:
+        # The brain runs in the app (TICKETS.md #12) and calls Claude itself.
+        cfg["brain"] = "phone"
+        cfg["anthropic_key"] = phone_key
     local = scratch / "freefall.json"
+    local.touch(mode=0o600)
     local.write_text(json.dumps(cfg))
     adb(serial, "push", str(local), "/data/local/tmp/freefall.json")
+    local.unlink()  # it can hold the key
     shell(
         serial,
         f"run-as {PKG} sh -c 'mkdir -p files && rm -f files/memory.json "
@@ -245,6 +268,11 @@ def main() -> int:
     ap.add_argument("--no-install", action="store_true")
     ap.add_argument("--avd", default="freefall-pixel7", help="restarted when it grows past --max-rss")
     ap.add_argument("--max-rss", type=float, default=9.0, help="GB")
+    ap.add_argument(
+        "--phone-brain",
+        action="store_true",
+        help="run the brain in the app (TICKETS.md #12): no devbox brain; --config only labels the run",
+    )
     a = ap.parse_args()
 
     if not a.serial.startswith("emulator-"):
@@ -260,8 +288,15 @@ def main() -> int:
 
     if not a.no_install:
         install(a.serial)
-    adb(a.serial, "reverse", "tcp:8765", f"tcp:{PORT}")
-    brain = start_brain(a.config.resolve(), runs, runs / "brain.log")
+    phone_key = vault("isolates/anthropic") if a.phone_brain else None
+    if a.phone_brain:
+        brain = None
+        shell(a.serial, f"run-as {PKG} sh -c 'rm -rf files/runs'")
+        dones = lambda: device_run_dones(a.serial, runs)  # noqa: E731
+    else:
+        adb(a.serial, "reverse", "tcp:8765", f"tcp:{PORT}")
+        brain = start_brain(a.config.resolve(), runs, runs / "brain.log")
+        dones = lambda: run_dones(runs)  # noqa: E731
     results = []
     try:
         for n in range(a.repeat):
@@ -269,13 +304,13 @@ def main() -> int:
                 for attempt in range(2):
                     if not device_up(a.serial) or emulator_rss_gb(a.serial) > a.max_rss:
                         restart_emulator(a.serial, a.avd)
-                    before = run_dones(runs).keys()
+                    before = dones().keys()
                     start = time.monotonic()
-                    start_task(a.serial, task, scratch)
+                    start_task(a.serial, task, scratch, phone_key)
                     run = None
                     while time.monotonic() - start < a.timeout:
                         time.sleep(2)
-                        new = [r for k, r in run_dones(runs).items() if k not in before]
+                        new = [r for k, r in dones().items() if k not in before]
                         if new:
                             run = new[0]
                             break
@@ -307,9 +342,10 @@ def main() -> int:
                     flush=True,
                 )
     finally:
-        brain.terminate()
-        brain.wait(timeout=10)
-        adb(a.serial, "reverse", "--remove", "tcp:8765", check=False)
+        if brain is not None:
+            brain.terminate()
+            brain.wait(timeout=10)
+            adb(a.serial, "reverse", "--remove", "tcp:8765", check=False)
     out = runs / f"results-{time.strftime('%Y%m%d-%H%M%S')}.json"
     out.write_text(json.dumps({"config": str(a.config), "results": results}, indent=1))
     passed = sum(r["pass"] for r in results)

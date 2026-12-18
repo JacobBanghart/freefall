@@ -135,3 +135,16 @@ def test_steps_that_move_on_are_not_a_cycle():
     _screen_moves_after_each_action(brain)
     result = asyncio.run(brain.run("finish the setup wizard"))
     assert result.status != "stuck"
+
+
+def test_a_reply_that_turns_into_a_text_tool_call_keeps_its_lines_and_is_told_why():
+    """Sonnet 5.5 sometimes writes `<invoke name="press">` in place of command
+    lines (clients/android/TICKETS.md #19); the reply stops there."""
+    brain, provider, backend, _ = _live(
+        ['click 1 1\n<invoke name="press">\n</invoke>\n', 'done "finished"\n'], max_turns=3
+    )
+    _screen_moves_after_each_action(brain)
+    asyncio.run(brain.run("finish"))
+    assert _clicks(backend) == 1 and brain.usage["pseudo_tool"] == 1
+    feedback = provider.calls[1]["messages"][1].content
+    assert "no tools here" in feedback and "no valid command lines" not in feedback

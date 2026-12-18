@@ -92,6 +92,9 @@ def by_config(runs: list[dict[str, Any]]) -> list[str]:
             cut = sum(u.get("cut_off") or 0 for u in usage)
             if cut:
                 parts.append(f"{cut} replies cut off at max_tokens")
+            pseudo = sum(u.get("pseudo_tool") or 0 for u in usage)
+            if pseudo:
+                parts.append(f"{pseudo} replies stopped at a text tool call")
         costs = [c for c in map(cost, rs) if c is not None]
         if costs:
             parts.append(f"median ${percentile(costs, 50):.3f} a run")

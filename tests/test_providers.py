@@ -66,6 +66,7 @@ def test_anthropic_stream(mock, monkeypatch):
     assert seen[0].headers["x-api-key"] == "k"
     assert body["system"] == [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}]
     assert body["stream"] is True
+    assert body["stop_sequences"] == ["<invoke"]  # a text tool call ends the reply (TICKETS.md #19)
     assert body["messages"][0]["content"][0]["type"] == "image"
     assert p.timing.input_tokens == 12 and p.timing.first_token_at is not None
 

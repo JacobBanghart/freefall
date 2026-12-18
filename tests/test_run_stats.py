@@ -51,7 +51,14 @@ def test_runs_are_compared_by_config_with_cost(tmp_path):
             "status": "done",
             "turns": 4,
             "elapsed_s": 20.0,
-            "usage": {"input": 1_000_000, "output": 100_000, "cache_read": 0, "cache_write": 0, "cut_off": 1},
+            "usage": {
+                "input": 1_000_000,
+                "output": 100_000,
+                "cache_read": 0,
+                "cache_write": 0,
+                "cut_off": 1,
+                "pseudo_tool": 2,
+            },
         },
         {
             **base,
@@ -64,7 +71,7 @@ def test_runs_are_compared_by_config_with_cost(tmp_path):
     )
     text = summarize(collect([tmp_path]))
     assert "anthropic:claude-sonnet-5-5 effort=default max_tokens=600 prompt=abcd1234: 1 runs, finished 100%" in text
-    assert "1 replies cut off at max_tokens" in text
+    assert "1 replies cut off at max_tokens" in text and "2 replies stopped at a text tool call" in text
     assert "median $3.000 a run" in text  # 1M input at $2 + 100k output at $10
     assert "max_tokens=4000" in text and "100% of input from cache" in text and "median $0.100 a run" in text
     assert "  unrecorded: 1 runs" in text

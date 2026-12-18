@@ -362,7 +362,7 @@ class Brain:
         self.turns_run = 0  # turns started so far (a run cut by the session's timeout logs it)
         self.prompt_id = ""  # short hash of the last system prompt: which prompt a run used
         # Tokens this run, summed over its turns (run_done; runs-stats prices them).
-        self.usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "cut_off": 0}
+        self.usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "cut_off": 0, "pseudo_tool": 0}
         self._opened: str | None = None  # name of the last `open "..."` that ran
         self._open_settle = False  # an open ran this turn: wait for its window to settle
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
@@ -1591,7 +1591,15 @@ class Brain:
                 self.usage[key] += getattr(pt, attr, None) or 0
             if getattr(pt, "stop_reason", None) == "max_tokens":
                 self.usage["cut_off"] += 1  # the reply hit the token cap: commands may be missing
-        if n_cmds == 0:
+        if pt is not None and getattr(pt, "stop_reason", None) == "stop_sequence":
+            # It began a tool call written as text (TICKETS.md #19): the
+            # provider stopped the reply there.
+            self.usage["pseudo_tool"] += 1
+            self.feedback.append(
+                "Your last reply stopped at an <invoke> block. You have no tools here: write each command "
+                "as a plain line, for example press #4 or scroll 288 900 0 600."
+            )
+        elif n_cmds == 0:
             self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
             if parser.prose:
                 self.print(f"model prose (ignored): {parser.prose[-1][:160]!r}")

@@ -8,6 +8,11 @@ from ._http import sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 API_VERSION = "2023-06-01"
+# Sonnet 5.5 sometimes writes tool calls as text (`<invoke name="press">`,
+# mostly empty) in place of command lines (clients/android/TICKETS.md #19).
+# The reply stops there: the lines before it still run, and the planner
+# loop tells the model that commands are plain lines.
+STOP_SEQUENCES = ["<invoke"]
 
 
 def build_payload(
@@ -27,7 +32,13 @@ def build_payload(
         ]
         # Images before the text of the last user turn, as Anthropic recommends.
         convo[-1]["content"] = blocks + convo[-1]["content"]
-    payload = {"model": model, "max_tokens": max_tokens, "messages": convo, "stream": True}
+    payload = {
+        "model": model,
+        "max_tokens": max_tokens,
+        "messages": convo,
+        "stream": True,
+        "stop_sequences": STOP_SEQUENCES,
+    }
     if system:
         # The system prompt is the same for every step of every task: cache it
         # (a cache read costs a tenth of fresh input). Shorter than the model's

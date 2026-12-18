@@ -71,7 +71,8 @@ CYCLE_ROUNDS = 3
 CYCLE_MAX_WARNINGS = 3
 # Back-and-forth between the same screens, whatever the steps: when the last
 # SCREEN_LOOP_TURNS turns (waits too) were on at most SCREEN_LOOP_SCREENS
-# screens (by element table, positions left out) the model is warned; after
+# screens (by element names, see same_screen) and changed no value shown on
+# them (a switch, a field), the model is warned; after
 # that, SCREEN_LOOP_MORE turns in a row on at most that many end the task as
 # stuck. On a page with no switch the model went back and forth for 30 to 60
 # turns, with a different stray step or a wait each round, so the action cycle
@@ -97,10 +98,45 @@ CLOSING_REPORT_PROMPT = (
 )
 
 
-def screen_key(lines: list[str]) -> str:
-    """A screen for the screen loop guard: its element table without the
-    positions, which shift while a page slides."""
-    return "\n".join(re.sub(r" @-?\d+,-?\d+$", "", line) for line in lines)
+# Two element tables are the same screen when this share of their element
+# names is in both: a page sliding in or out adds and drops a few rows.
+SAME_SCREEN = 0.6
+
+
+def screen_key(lines: list[str]) -> tuple[frozenset[str], dict[str, str]]:
+    """A screen for the screen loop guard: its element names (role and name,
+    without the #id and position, which shift while a page slides) and the
+    values shown (a switch's state, a field's text)."""
+    names: set[str] = set()
+    values: dict[str, str] = {}
+    for line in lines:
+        line = re.sub(r" @-?\d+,-?\d+$", "", re.sub(r"^#\d+ ", "", line))
+        name, sep, value = line.partition(' = "')
+        names.add(name)
+        if sep:
+            values[name] = value
+    return frozenset(names), values
+
+
+def same_screen(a: frozenset[str], b: frozenset[str]) -> bool:
+    return len(a & b) >= SAME_SCREEN * max(1, len(a | b))
+
+
+def screen_loop(keys: list[tuple[frozenset[str], dict[str, str]]]) -> int:
+    """How many screens these turns were on, or 0 when one of them showed a
+    value change since the last turn on that screen (a switch turned, text
+    typed): that is progress, whatever the screens."""
+    seen: list[tuple[frozenset[str], dict[str, str]]] = []  # each screen, as last seen
+    for names, values in keys:
+        for i, (n, v) in enumerate(seen):
+            if same_screen(names, n):
+                if any(v[k] != values[k] for k in v.keys() & values.keys()):
+                    return 0
+                seen[i] = (names, values)
+                break
+        else:
+            seen.append((names, values))
+    return len(seen)
 
 
 def _redact_typed(line: str) -> str:
@@ -422,7 +458,7 @@ class Brain:
         self._cycle_warnings = 0
         # The screen each acting turn acted on (its element table without
         # positions), for the screen loop guard.
-        self._screen_history: list[str] = []
+        self._screen_history: list[tuple[frozenset[str], dict[str, str]]] = []
         self._screen_warned_at: int | None = None
         self._done_doubted = 0  # done claims the report check sent back this task
         self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
@@ -1771,8 +1807,8 @@ class Brain:
         warned = self._screen_warned_at is not None
         window = SCREEN_LOOP_MORE if warned else SCREEN_LOOP_TURNS
         recent = h[-window:]
-        n = len(set(recent))
-        if len(recent) < window or n > SCREEN_LOOP_SCREENS:
+        n = screen_loop(recent)
+        if len(recent) < window or not n or n > SCREEN_LOOP_SCREENS:
             return False
         steps = " / ".join(" then ".join(_redact_typed(x) for x in a) for a in self._action_history[-4:]) or "waits"
         screens = "screen" if n == 1 else f"{n} screens"

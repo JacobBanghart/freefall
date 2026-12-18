@@ -263,3 +263,42 @@ def test_new_screens_are_progress():
         brain.table, brain._turn_actions, brain._repeat_blocked = _Table(f'#1 switch "Row {i}" @1,1'), ["press #1"], []
         assert not brain._after_repeat(None, result)
     assert not any("stayed on the same" in f for f in brain.feedback)
+
+
+def _display(extra=0, shift=0):
+    """The Display page as rows slide: a few rows more or fewer, ids and positions shifted."""
+    rows = [f'button "Row {i}"' for i in range(20 + extra)] + ['button "Auto-rotate screen"']
+    return _Table(*(f"#{n + 1 + shift} {r} @{39 - shift},{100 + 50 * n}" for n, r in enumerate(rows)))
+
+
+def test_a_page_that_drifts_while_it_slides_is_still_one_screen():
+    """rotate-cant ran 26 turns: the Display page's table had 22 to 26 rows
+    from frame to frame, so exact tables saw a new screen almost every turn."""
+    from freefall.brain.loop import RunResult
+
+    brain, _, _, _ = _live(['done "x"\n'])
+    page = _Table('#1 button "Navigate up" @39,112', '#2 text "Auto-rotate screen" @288,198')
+    result = RunResult("max_turns")
+    stuck_at = None
+    for i in range(1, 15):
+        table = _display(extra=i % 4, shift=i % 3) if i % 2 else page
+        acts = [f"press #{21 + i % 3}" if i % 2 else ["press escape", "scroll 288 900 0 400", "click 20 20"][i % 3]]
+        brain.table, brain._turn_actions, brain._repeat_blocked = table, acts, []
+        if brain._after_repeat(None, result):
+            stuck_at = i
+            break
+    assert stuck_at == 10 and "same 2 screens" in result.error
+
+
+def test_turning_switches_on_one_page_is_progress():
+    """Eight switches turned off on one page: the same screen every turn, but
+    each turn changed a value on it."""
+    from freefall.brain.loop import RunResult
+
+    brain, _, _, _ = _live(['done "x"\n'])
+    result = RunResult("max_turns")
+    for i in range(12):
+        rows = [f'#{n + 1} checkbox "App {n}" = "{"off" if n < i else "on"}" @1,{n}' for n in range(10)]
+        brain.table, brain._turn_actions, brain._repeat_blocked = _Table(*rows), [f"press #{i + 1}"], []
+        assert not brain._after_repeat(None, result), i
+    assert not any("stayed on the same" in f for f in brain.feedback)

@@ -6,7 +6,7 @@
 //! the done check), a question, a stop, or a guard: max_turns, max_seconds,
 //! the repeat and cycle guards, and refusals in a row.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use freefall_client_core::protocol::ev;
@@ -110,25 +110,69 @@ enum Flow {
     Stop(String),
 }
 
-/// `screen_key`: a screen for the screen loop guard, its element table
-/// without the positions, which shift while a page slides.
-fn screen_key(lines: &[String]) -> String {
-    lines
-        .iter()
-        .map(|l| match l.rsplit_once(" @") {
-            Some((head, pos))
-                if pos.split_once(',').is_some_and(|(x, y)| {
-                    [x, y]
-                        .iter()
-                        .all(|v| !v.is_empty() && v.trim_start_matches('-').chars().all(|c| c.is_ascii_digit()))
-                }) =>
-            {
-                head
+/// A screen for the screen loop guard: its element names and the values shown.
+type Screen = (BTreeSet<String>, BTreeMap<String, String>);
+
+/// Two element tables are the same screen when this share of their element
+/// names is in both (`SAME_SCREEN` in loop.py).
+const SAME_SCREEN: f64 = 0.6;
+
+/// `screen_key`: the element names (role and name, without the #id and
+/// position, which shift while a page slides) and the values shown.
+fn screen_key(lines: &[String]) -> Screen {
+    let mut names = BTreeSet::new();
+    let mut values = BTreeMap::new();
+    for line in lines {
+        let mut l = line.as_str();
+        if let Some(rest) = l.strip_prefix('#') {
+            if let Some((id, rest)) = rest.split_once(' ') {
+                if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+                    l = rest;
+                }
             }
-            _ => l.as_str(),
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+        }
+        if let Some((head, pos)) = l.rsplit_once(" @") {
+            let num = |v: &str| !v.is_empty() && v.trim_start_matches('-').chars().all(|c| c.is_ascii_digit());
+            if pos.split_once(',').is_some_and(|(x, y)| num(x) && num(y)) {
+                l = head;
+            }
+        }
+        match l.split_once(" = \"") {
+            Some((name, value)) => {
+                names.insert(name.to_string());
+                values.insert(name.to_string(), value.to_string());
+            }
+            None => {
+                names.insert(l.to_string());
+            }
+        }
+    }
+    (names, values)
+}
+
+fn same_screen(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
+    let both = a.intersection(b).count() as f64;
+    let any = a.union(b).count().max(1) as f64;
+    both >= SAME_SCREEN * any
+}
+
+/// `screen_loop`: how many screens these turns were on, or 0 when one showed
+/// a value change since the last turn on that screen (progress).
+fn screen_loop(keys: &[Screen]) -> usize {
+    let mut seen: Vec<&Screen> = Vec::new();
+    for key in keys {
+        match seen.iter().position(|(n, _)| same_screen(&key.0, n)) {
+            Some(i) => {
+                let last = &seen[i].1;
+                if last.iter().any(|(k, v)| key.1.get(k).is_some_and(|w| w != v)) {
+                    return 0;
+                }
+                seen[i] = key;
+            }
+            None => seen.push(key),
+        }
+    }
+    seen.len()
 }
 
 fn redact_typed(line: &str) -> String {
@@ -245,8 +289,8 @@ pub struct Task<'a, T: Transport, L: Llm> {
     cycle_warnings: u32,
     /// The screen each acting turn acted on (`screen_key` of its table), and
     /// this turn's.
-    screens: Vec<String>,
-    turn_screen: Option<String>,
+    screens: Vec<Screen>,
+    turn_screen: Option<Screen>,
     screen_warned_at: Option<usize>,
     recoveries: u32,
     /// The last line that changed something and ran: (line, client time it
@@ -987,8 +1031,8 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             SCREEN_LOOP_TURNS
         };
         let recent = &h[h.len().saturating_sub(window)..];
-        let n = recent.iter().collect::<BTreeSet<_>>().len();
-        if recent.len() < window || n > SCREEN_LOOP_SCREENS {
+        let n = screen_loop(recent);
+        if recent.len() < window || n == 0 || n > SCREEN_LOOP_SCREENS {
             return false;
         }
         let len = h.len();
@@ -1290,6 +1334,54 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn display(extra: usize, shift: usize) -> Screen {
+        let mut rows: Vec<String> = (0..20 + extra).map(|i| format!("button \"Row {i}\"")).collect();
+        rows.push("button \"Auto-rotate screen\"".into());
+        let lines: Vec<String> = rows
+            .iter()
+            .enumerate()
+            .map(|(n, r)| format!("#{} {r} @{},{}", n + 1 + shift, 39 - shift, 100 + 50 * n))
+            .collect();
+        screen_key(&lines)
+    }
+
+    #[test]
+    fn a_page_that_drifts_while_it_slides_is_still_one_screen() {
+        let page = screen_key(&[
+            "#1 button \"Navigate up\" @39,112".into(),
+            "#2 text \"Auto-rotate screen\" @288,198".into(),
+        ]);
+        let turns: Vec<Screen> = (0..6)
+            .map(|i| {
+                if i % 2 == 0 {
+                    display(i % 4, i % 3)
+                } else {
+                    page.clone()
+                }
+            })
+            .collect();
+        assert_eq!(screen_loop(&turns), 2);
+    }
+
+    #[test]
+    fn turning_switches_on_one_page_is_progress() {
+        let turns: Vec<Screen> = (0..6)
+            .map(|i| {
+                let lines: Vec<String> = (0..10)
+                    .map(|n| {
+                        format!(
+                            "#{} checkbox \"App {n}\" = \"{}\" @1,{n}",
+                            n + 1,
+                            if n < i { "off" } else { "on" }
+                        )
+                    })
+                    .collect();
+                screen_key(&lines)
+            })
+            .collect();
+        assert_eq!(screen_loop(&turns), 0);
+    }
 
     #[test]
     fn a_denied_line_hides_typed_text() {

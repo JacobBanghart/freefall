@@ -13,10 +13,12 @@ Each answer must contain name and type. For predicate add probability (0 to 1).
 For choice add choice (exact option) and probabilities (object mapping every option
 to a number from 0 to 1). For score add score (number from 0 to levels minus 1).";
 
-const INSTRUCTIONS: &str = "The text gives the user's task, the agent's final report and the actions it ran. Using the \
-latest screenshot and those actions, is the report true? It is false when the screen does not show the claimed result, \
-when it says something was already so but the actions show the agent changed it, or when it says the agent changed \
-something no action touched. Wording and extra detail do not matter.";
+/// The same words as `report_true` in freefall/decide/base.py.
+const INSTRUCTIONS: &str = "The text gives the user's task, the agent's final report and the actions it ran. Is the \
+report true? The latest screenshot shows only the last screen, so judge what it shows by the screen and earlier steps \
+by the actions. It is false when the screen contradicts the report, when it says something was already so but the \
+actions show the agent changed it, or when it says the agent changed something no action touched. Wording and extra \
+detail do not matter.";
 
 /// The probability that the report is true, or why the check failed.
 pub fn report_true<L: Llm + ?Sized>(

@@ -68,6 +68,9 @@ CYCLE_ROUNDS = 3
 # A loop with noise in it (a refused line, a scroll, a double press) breaks
 # the cycle and starts it again: the third warning in one task ends it.
 CYCLE_MAX_WARNINGS = 3
+# Done claims the report check (done_decider) may send back in one task; the
+# next ends it as unverified with the claim: a multi-step report looped 60 turns.
+MAX_DONE_DOUBTS = 2
 
 
 def _redact_typed(line: str) -> str:
@@ -385,6 +388,7 @@ class Brain:
         self._action_history: list[tuple[str, ...]] = []
         self._cycle_warned_at: int | None = None
         self._cycle_warnings = 0
+        self._done_doubted = 0  # done claims the report check sent back this task
         self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
         # Areas (changed_rect) that changed on their own during this task, not
         # right after an action: a video, a ticker, an animated ad.
@@ -2095,7 +2099,9 @@ class Brain:
                     # attempt before a retry, including a skipped last turn.
                     if not self.cfg.dry_run and self._after_repeat(changes0, result):
                         break
-                    if not self.cfg.dry_run and turn < self.cfg.max_turns:
+                    self._done_doubted += 1
+                    doubted_out = self._done_doubted > MAX_DONE_DOUBTS and getattr(self, "_report_checked", False)
+                    if not self.cfg.dry_run and turn < self.cfg.max_turns and not doubted_out:
                         self.print(f"not done yet: step_done p={p:.2f} < {self.cfg.done_threshold}, continuing")
                         self.feedback.append(
                             f"A check of your report against the screen and the actions you ran says it does not "
@@ -2106,7 +2112,13 @@ class Brain:
                         )
                         self._done_summary = None
                         continue
-                    why = "dry-run: the screen never changes" if self.cfg.dry_run else "no turns left"
+                    why = (
+                        "dry-run: the screen never changes"
+                        if self.cfg.dry_run
+                        else "doubted three times"
+                        if doubted_out
+                        else "no turns left"
+                    )
                     result.status = "unverified"
                     result.summary = summary
                     result.error = (

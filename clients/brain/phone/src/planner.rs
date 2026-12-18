@@ -48,6 +48,9 @@ const CYCLE_ROUNDS: usize = 3;
 const CYCLE_MAX_WARNINGS: u32 = 3;
 /// Refusals in a row the planner may work around before the task stops.
 const MAX_RECOVERIES: u32 = 2;
+/// Done claims the done check may send back in one task; the next one ends the
+/// task as unverified, with the claim (a multi-step report looped 60 turns).
+const MAX_DONE_DOUBTS: u32 = 2;
 /// After a stale or off-target refusal, how long to wait for the screen to update
 /// (Python's FRESH_FRAME_WAIT_S).
 const FRESH_FRAME_WAIT: Duration = Duration::from_secs(5);
@@ -163,6 +166,8 @@ pub struct Task<'a, T: Transport, L: Llm> {
     started: Instant,
     /// Time spent waiting on the user (asks, confirmations): not counted.
     ask_wait: Duration,
+    /// Done claims the done check sent back this task.
+    done_doubted: u32,
     gate: Rules,
     confirmed: Vec<String>,
     feedback: Vec<String>,
@@ -202,6 +207,7 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             title: title.to_string(),
             started: Instant::now(),
             ask_wait: Duration::ZERO,
+            done_doubted: 0,
             // Android keys read like Linux ones (the Python gate: every platform but macOS).
             gate: Rules::new(Platform::Linux),
             confirmed: Vec::new(),
@@ -331,7 +337,8 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                     if self.after_repeat(changes0, &mut o) {
                         break;
                     }
-                    if turn < self.cfg.max_turns {
+                    self.done_doubted += 1;
+                    if turn < self.cfg.max_turns && self.done_doubted <= MAX_DONE_DOUBTS {
                         self.feedback.push(format!(
                             "A check of your report against the screen and the actions you ran says it does not \
                              match (p={p:.2}). Look at the screen and your confirmed commands: finish what is \
@@ -342,7 +349,8 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                     o.status = "unverified".into();
                     o.summary = summary;
                     o.error = Some(format!(
-                        "model said done but the done check says p={p:.2} < 0.5 (no turns left)"
+                        "model said done but the done check says p={p:.2} < 0.5 ({})",
+                        if turn < self.cfg.max_turns { "doubted three times" } else { "no turns left" }
                     ));
                     break;
                 }

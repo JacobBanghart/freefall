@@ -73,3 +73,12 @@ def test_the_session_gives_a_planning_brain_the_done_checker():
     assert s.brain(planning=True).done_decider is not None
     assert s.brain(planning=False).done_decider is None
     assert Session(Config(provider="fake", decider="fake")).brain(planning=True).done_decider is None
+
+
+def test_a_report_doubted_three_times_ends_unverified_with_the_claim():
+    brain, provider, _, _ = _live(['click 10 10\ndone "Dark theme is on."\n'], max_turns=20, early_done_threshold=None)
+    _screen_moves_after_each_action(brain)
+    brain.done_decider = FakeDecider({"report_true": 0.1})
+    result = asyncio.run(brain.run("turn on dark theme"))
+    assert result.status == "unverified" and result.summary == "Dark theme is on."
+    assert "doubted three times" in result.error and len(provider.calls) == 3

@@ -16,6 +16,7 @@ use freefall_client_core::transport::{Incoming, Transport};
 use serde_json::{Value, json};
 
 use crate::elements::{self, Table};
+use crate::live;
 
 /// The newest screenshot, with its size and times.
 #[derive(Debug, Clone)]
@@ -29,6 +30,14 @@ pub struct Frame {
     pub captured: Option<f64>,
     /// Brain seconds when it arrived (the turn context's "captured at t=").
     pub t: f64,
+}
+
+/// A request for a task: typed, or handed over by Live (`task delegate`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub text: String,
+    /// From Live: its `[Freefall note]` follows when the task ends.
+    pub delegated: bool,
 }
 
 pub struct Wire<T: Transport> {
@@ -49,8 +58,8 @@ pub struct Wire<T: Transport> {
     /// client.state: the app in front (only one Freefall may use).
     pub front: Option<String>,
     pub memory: String,
-    /// Typed requests not started yet.
-    pub requests: VecDeque<String>,
+    /// Requests not started yet.
+    pub requests: VecDeque<Request>,
     /// A task runs: a request typed meanwhile is refused.
     pub busy: bool,
     /// The user's Stop (computer.input.nack), until the task ends.
@@ -162,7 +171,7 @@ impl<T: Transport> Wire<T> {
 
     fn media(&mut self, bytes: &[u8]) {
         let Ok((MediaKind::ScreenFrame, _ts, seq, jpeg)) = media::decode(bytes) else {
-            return; // audio: Live is not on the phone brain
+            return; // audio: live::hub takes it
         };
         let t = self.now();
         self.pending.push_back((u64::from(seq), t, jpeg.to_vec()));
@@ -236,7 +245,10 @@ impl<T: Transport> Wire<T> {
                 if self.busy || !self.requests.is_empty() {
                     self.error("busy", "Busy: stop the active task first");
                 } else {
-                    self.requests.push_back(text.to_string());
+                    self.requests.push_back(Request {
+                        text: text.to_string(),
+                        delegated: false,
+                    });
                 }
             }
             ev::COMMAND_RESULTS => {
@@ -252,11 +264,13 @@ impl<T: Transport> Wire<T> {
             }
             ev::INPUT_NACK => self.stopped = true,
             ev::LIVE_START => {
+                // With a Gemini key, live::hub answers live.start before it gets here.
                 self.emit(
                     ev::LIVE_STATE,
-                    json!({"on": false, "error": "Live needs the devbox brain: the brain on the phone takes typed requests"}),
+                    json!({"on": false, "error": "Live on the phone needs \"gemini_key\" in freefall.json"}),
                 );
             }
+            live::TASK => self.live_task(d),
             ev::LIVE_STOP
             | ev::AX_RESULT
             | ev::ROUTINES_SET
@@ -267,6 +281,40 @@ impl<T: Transport> Wire<T> {
             other => return Err(format!("unknown event {other}")),
         }
         Ok(())
+    }
+
+    /// Live's `task` call (`LiveAgent.tool_task`), answered to Live through
+    /// the hub: delegate starts a task, stop stops the running one.
+    fn live_task(&mut self, d: &Value) {
+        let text = d["text"].as_str().unwrap_or("").trim().to_string();
+        let result = match d["op"].as_str().unwrap_or("status") {
+            "delegate" if text.is_empty() => json!({"ok": false, "error": "delegate needs text"}),
+            "delegate" if self.busy || !self.requests.is_empty() => {
+                json!({"ok": false, "error": "Busy: a task is running; stop it first"})
+            }
+            "delegate" => {
+                self.requests.push_back(Request { text, delegated: true });
+                json!({"ok": true, "state": "active", "note": "the planner is working; you will get a note when it ends"})
+            }
+            "stop" => {
+                if self.busy {
+                    self.stopped = true;
+                }
+                json!({"ok": true})
+            }
+            "add" => {
+                json!({"ok": false, "error": "the phone runs one task at a time and keeps no list: delegate it when it's time"})
+            }
+            _ => {
+                let tasks: Vec<Value> = if self.busy {
+                    vec![json!({"state": "active"})]
+                } else {
+                    Vec::new()
+                };
+                json!({"ok": true, "tasks": tasks})
+            }
+        };
+        self.emit(live::RESULT, json!({"call_id": d["call_id"], "result": result}));
     }
 
     /// Send one line to the client and wait for its result: `Ok(at)` with

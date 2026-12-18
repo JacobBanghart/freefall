@@ -16,6 +16,9 @@ use freefall_client_core::{Client, ClientConfig};
 
 use crate::backends::{self, Reach, Shared};
 use crate::claude::Claude;
+use crate::gemini::Gemini;
+use freefall_phone_brain::live::LiveConnect;
+use std::sync::Arc;
 use crate::memory::Memory;
 use crate::voice::{self, Player};
 
@@ -47,6 +50,9 @@ pub struct Settings {
     /// The Anthropic API key the brain on the phone calls its model with
     /// (freefall.json `anthropic_key`). Never shown or logged.
     pub anthropic_key: Option<String>,
+    /// The Gemini API key Live calls Gemini Live with when the brain is on
+    /// the phone (freefall.json `gemini_key`). Never shown or logged.
+    pub gemini_key: Option<String>,
     /// Bring the bound app forward when the session starts. Off when Live
     /// starts first: the microphone must start while Freefall is on screen
     /// (Android refuses it from the background), then `Cmd::OpenApp`.
@@ -70,6 +76,7 @@ impl std::fmt::Debug for Settings {
             .field("speak", &self.speak)
             .field("token", &hidden(&self.token))
             .field("anthropic_key", &hidden(&self.anthropic_key))
+            .field("gemini_key", &hidden(&self.gemini_key))
             .field("open_app", &self.open_app)
             .field("auto_answer", &self.auto_answer)
             .finish()
@@ -229,9 +236,16 @@ fn run(
             runs_dir: Some(ferrotwin::platform::data_dir().join("runs")),
             ..Default::default()
         };
+        // Live: Gemini Live hears the user and hands requests to this brain.
+        let live = s
+            .gemini_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .map(|k| Arc::new(Gemini::new(k.to_string())) as Arc<dyn LiveConnect>);
         // Not joined: it ends when this session's end of the pair is dropped,
         // after a model call in flight returns.
-        freefall_phone_brain::spawn(brain_end, Claude::new(key.trim().to_string()), brain_cfg);
+        freefall_phone_brain::spawn_with_live(brain_end, Claude::new(key.trim().to_string()), brain_cfg, live);
         let c = Client::new(cfg, client_end, b);
         return session(c, shared, s, cmds, confirms, ui, connected, text);
     }

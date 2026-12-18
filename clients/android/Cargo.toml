@@ -30,6 +30,11 @@ ferrotwin-speech = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "
 # The INTERNET permission (the WebSocket to the brain), and the brain on the phone's model calls through
 # Android's own HTTP client (no Rust client feature is on).
 ferrotwin-http = { git = "https://github.com/JacobBanghart/ferrotwin", rev = "a411cf4659a812bd92948389cb0f1e964314365a" }
+# Live with the brain on the phone: a WebSocket over TLS to Gemini Live (src/gemini.rs). The same
+# tungstenite as the core's, and the TLS crates ferrotwin-http's Rust client uses.
+tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 # ferrotwin's UniFFI, exactly: one library, one set of bindings (`ferrotwin doctor` fails on two).
 uniffi = "=0.33.0"
 log = "0.4"

@@ -26,6 +26,7 @@ pub mod agent;
 pub mod audio;
 pub mod backends;
 pub mod claude;
+pub mod gemini;
 pub mod memory;
 pub mod voice;
 
@@ -95,9 +96,10 @@ pub fn start() {
 /// run-as` on a debug build), for repeatable emulator runs:
 /// `{"brain": "...", "package": "...", "mode": "dry-run", "request": "...",
 /// "autostart": true, "live": false, "recording": "request.wav", "provider": "...",
-/// "speak": true, "token": "...", "anthropic_key": "..."}`. `"brain": "phone"` runs
-/// the brain on the phone with `anthropic_key`. The token and the key stay in
-/// the app's private files.
+/// "speak": true, "token": "...", "anthropic_key": "...", "gemini_key": "..."}`.
+/// `"brain": "phone"` runs the brain on the phone with `anthropic_key`, and
+/// Live with `gemini_key`. The token and the keys stay in the app's private
+/// files.
 fn read_config() -> Option<Value> {
     let path = ferrotwin::platform::data_dir().join("freefall.json");
     let text = std::fs::read_to_string(path).ok()?;
@@ -305,6 +307,9 @@ ferrotwin::screen! {
         /// From freefall.json `"anthropic_key"`: the key the brain on the phone
         /// (`"brain": "phone"`) calls its model with. Never shown or logged.
         anthropic_key: String,
+        /// From freefall.json `"gemini_key"`: Live's key (Gemini Live) with the
+        /// brain on the phone. Never shown or logged.
+        gemini_key: String,
         autostart_request: String,
         autostart_live: bool,
         configured: bool,
@@ -392,6 +397,7 @@ ferrotwin::screen! {
                 speak: !self.silent,
                 token: (!self.token.is_empty()).then(|| self.token.clone()),
                 anthropic_key: (!self.anthropic_key.is_empty()).then(|| self.anthropic_key.clone()),
+                gemini_key: (!self.gemini_key.is_empty()).then(|| self.gemini_key.clone()),
                 open_app,
                 auto_answer: match self.auto_answer.as_str() {
                     "yes" => Some(true),
@@ -646,6 +652,7 @@ impl Home {
         self.silent = cfg.get("speak").and_then(Value::as_bool) == Some(false);
         self.token = s("token").unwrap_or_default();
         self.anthropic_key = s("anthropic_key").unwrap_or_default();
+        self.gemini_key = s("gemini_key").unwrap_or_default();
         if cfg.get("autostart").and_then(Value::as_bool) == Some(true) {
             self.autostart_request = s("request").unwrap_or_default();
             self.autostart_live = cfg.get("live").and_then(Value::as_bool) == Some(true);

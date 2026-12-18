@@ -57,3 +57,16 @@ if __name__ == "__main__":
     for name, text in rendered().items():
         (SRC / name).write_text(text, encoding="utf-8")
         print(f"wrote {SRC / name}")
+
+
+def test_the_closing_report_prompt_matches():
+    """The phone brain asks for the same closing report (planner.rs)."""
+    import re
+
+    from freefall.brain.loop import CLOSING_REPORT_PROMPT
+
+    src = (SRC / "planner.rs").read_text(encoding="utf-8")
+    m = re.search(r'pub const CLOSING_REPORT_PROMPT: &str = "((?:[^"\\]|\\.)*)";', src, re.S)
+    assert m, "planner.rs has no CLOSING_REPORT_PROMPT"
+    rust = re.sub(r"\\\n\s*", "", m.group(1)).replace('\\"', '"')
+    assert rust == CLOSING_REPORT_PROMPT

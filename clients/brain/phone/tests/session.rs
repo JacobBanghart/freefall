@@ -260,7 +260,7 @@ fn a_request_is_planned_run_and_done() {
     // The model saw the screenshot, the element table and its own progress.
     let first = &run.calls[0];
     assert_eq!(first.model, "claude-sonnet-5-5");
-    assert_eq!(first.stop_sequences, ["<invoke"]);
+    assert_eq!(first.stop_sequences, ["</invoke>"]);
     assert!(first.cache_system && first.image.as_ref().is_some_and(|i| !i.bytes.is_empty()));
     assert!(first.system.contains("press #N"), "the element prompt is on");
     assert!(
@@ -357,7 +357,16 @@ fn going_round_in_circles_ends_stuck() {
     let errors = run.errors();
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert_eq!(errors[0].0, "stuck");
-    assert_eq!(errors[0].1, "Stopped: the same actions kept repeating without progress");
+    // The closing report (the fake's next line) follows the stop.
+    assert!(
+        errors[0]
+            .1
+            .starts_with("Stopped: the same actions kept repeating without progress "),
+        "{}",
+        errors[0].1
+    );
+    let last = run.calls.last().unwrap();
+    assert_eq!(last.system, freefall_phone_brain::planner::CLOSING_REPORT_PROMPT);
     // Warned once after three rounds, stuck two rounds after the warning.
     assert!(
         run.user(6).contains("You have gone round the same 2 steps 3 times"),
@@ -456,4 +465,35 @@ fn a_say_alone_ends_the_task_asking() {
     let run = Setup::new("book a table", |_, _| "say \"For how many people?\"".into()).run();
     assert_eq!(run.ended(), ("done".into(), Some("For how many people?".into())));
     assert_eq!(run.run_done()["status"], "asked");
+}
+
+#[test]
+fn a_loop_through_waits_is_still_a_loop() {
+    let run = Setup::new("turn on dark mode", |n, _| {
+        match n % 4 {
+            0 => "press #1\nwait 800",
+            1 => "press #2",
+            2 => "press #1",
+            _ => "press #2\nwait 500",
+        }
+        .into()
+    })
+    .run();
+    assert_eq!(run.run_done()["status"], "stuck");
+    assert_eq!(run.run_done()["turns"], 10);
+}
+
+#[test]
+fn a_text_tool_call_runs_as_its_command_line() {
+    let run = Setup::new("turn on dark mode", |n, _| {
+        if n == 0 {
+            "It may open a page, so I'll tap it.\n<invoke name=\"press\">\n<parameter name=\"target\">#1</parameter>\n"
+                .into()
+        } else {
+            "done \"Dark mode is on.\"".into()
+        }
+    })
+    .run();
+    assert_eq!(run.commands()[0], "press #1");
+    assert!(!run.user(1).contains("no tools here"), "{}", run.user(1));
 }

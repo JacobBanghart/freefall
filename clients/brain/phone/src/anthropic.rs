@@ -143,7 +143,7 @@ mod tests {
             }),
             max_tokens: 4000,
             effort: Some("medium".into()),
-            stop_sequences: vec!["<invoke".into()],
+            stop_sequences: vec!["</invoke>".into()],
         };
         let v: Value = serde_json::from_slice(&body(&req)).unwrap();
         assert_eq!(v["system"][0]["cache_control"], json!({"type": "ephemeral"}));
@@ -151,7 +151,7 @@ mod tests {
         assert_eq!(v["messages"][0]["content"][0]["source"]["data"], "anBn");
         assert_eq!(v["messages"][0]["content"][1]["text"], "Task: x");
         assert_eq!(v["output_config"], json!({"effort": "medium"}));
-        assert_eq!(v["stop_sequences"], json!(["<invoke"]));
+        assert_eq!(v["stop_sequences"], json!(["</invoke>"]));
         assert_eq!(v["max_tokens"], 4000);
         assert!(v.get("stream").is_none());
     }

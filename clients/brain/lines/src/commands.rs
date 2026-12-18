@@ -813,6 +813,18 @@ pub struct LineParser {
     pub space: String,
     pub elements: Option<Elements>,
     pub windows_keys: bool,
+    /// An open `<invoke>` block. Sonnet 5.5 sometimes writes a tool call as
+    /// text; the block becomes one command line (TICKETS.md #19).
+    pub invoke: Option<Invoke>,
+}
+
+/// A tool call written as text: its name, its parameters, and the command
+/// lines written inside it.
+#[derive(Debug, Clone, Default)]
+pub struct Invoke {
+    pub name: String,
+    pub params: Vec<(String, String)>,
+    pub made: usize,
 }
 
 impl LineParser {
@@ -847,6 +859,7 @@ impl LineParser {
             space: space.into(),
             elements,
             windows_keys,
+            invoke: None,
         })
     }
 
@@ -863,14 +876,89 @@ impl LineParser {
 
     pub fn flush(&mut self) -> Vec<Parsed> {
         let line = std::mem::take(&mut self.buffer);
-        if strip(&line).is_empty() {
+        let mut out = if strip(&line).is_empty() {
             vec![]
         } else {
             self.line(&line)
+        };
+        if self.invoke.is_some() {
+            out.extend(self.close_invoke()); // the reply stopped at </invoke>
         }
+        out
     }
 
     fn line(&mut self, line: &str) -> Vec<Parsed> {
+        if !self.in_fence && has_invoke_tag(line) {
+            let mut out = vec![];
+            for piece in invoke_pieces(line) {
+                out.extend(self.invoke_piece(&piece));
+            }
+            return out;
+        }
+        let out = self.plain(line);
+        if let Some(inv) = self.invoke.as_mut() {
+            inv.made += out.len(); // a command line written inside the block
+        }
+        out
+    }
+
+    fn invoke_piece(&mut self, piece: &str) -> Vec<Parsed> {
+        let s = strip(piece).to_string();
+        if s.starts_with("<invoke") {
+            let out = if self.invoke.is_some() {
+                self.close_invoke()
+            } else {
+                vec![]
+            };
+            let head = s.split('>').next().unwrap_or("");
+            self.invoke = Some(Invoke {
+                name: attr_name(head).unwrap_or_default(),
+                ..Invoke::default()
+            });
+            self.prose.push(s);
+            return out;
+        }
+        if s.starts_with("</invoke") {
+            self.prose.push(s);
+            return if self.invoke.is_some() {
+                self.close_invoke()
+            } else {
+                vec![]
+            };
+        }
+        if let Some((name, value)) = parameter(&s) {
+            self.prose.push(s);
+            // An open block, or one whose <invoke> line was lost.
+            self.invoke
+                .get_or_insert_with(Invoke::default)
+                .params
+                .push((name, value));
+            return vec![];
+        }
+        if ["</parameter", "<function_calls", "</function_calls"]
+            .iter()
+            .any(|t| s.starts_with(t))
+        {
+            return vec![];
+        }
+        if s.is_empty() { vec![] } else { self.line(piece) }
+    }
+
+    fn close_invoke(&mut self) -> Vec<Parsed> {
+        let Some(inv) = self.invoke.take() else { return vec![] };
+        if inv.made > 0 {
+            return vec![]; // it held plain command lines, already run
+        }
+        for line in invoke_lines(&inv.name, &inv.params) {
+            if let Some(Parsed::Command(c)) = self.parse(&line) {
+                self.count += 1;
+                return vec![Parsed::Command(c)];
+            }
+        }
+        vec![]
+    }
+
+    fn plain(&mut self, line: &str) -> Vec<Parsed> {
         let stripped = strip(line).to_string();
         let mut line = line.to_string();
         if stripped.starts_with("```") {
@@ -882,9 +970,24 @@ impl LineParser {
             }
             line = rest;
         }
-        let p = if self.space == NORM1000 {
+        match self.parse(&line) {
+            None => {
+                if !stripped.is_empty() {
+                    self.prose.push(stripped);
+                }
+                vec![]
+            }
+            Some(p) => {
+                self.count += 1;
+                vec![p]
+            }
+        }
+    }
+
+    fn parse(&self, line: &str) -> Option<Parsed> {
+        if self.space == NORM1000 {
             let p = parse_line(
-                &line,
+                line,
                 Some(GRID + 1),
                 Some(GRID + 1),
                 self.count,
@@ -897,25 +1000,176 @@ impl LineParser {
             }
         } else {
             parse_line(
-                &line,
+                line,
                 self.width,
                 self.height,
                 self.count,
                 self.elements.as_ref(),
                 self.windows_keys,
             )
-        };
-        match p {
-            None => {
-                if !stripped.is_empty() {
-                    self.prose.push(stripped);
-                }
-                vec![]
-            }
-            Some(p) => {
-                self.count += 1;
-                vec![p]
+        }
+    }
+}
+
+/// `INVOKE_TAG`: `<invoke`, `</invoke` or `<parameter`, each as a whole word.
+fn tag_at(s: &str, i: usize) -> bool {
+    let rest = &s[i..];
+    ["<invoke", "</invoke", "<parameter"].iter().any(|t| {
+        rest.starts_with(t)
+            && !rest[t.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
+fn has_invoke_tag(s: &str) -> bool {
+    s.match_indices('<').any(|(i, _)| tag_at(s, i))
+}
+
+/// `INVOKE_PIECES`: text before the first `<`, then each tag with the text up
+/// to the next tag.
+fn invoke_pieces(s: &str) -> Vec<String> {
+    let first = s.find('<');
+    let mut cuts: Vec<usize> = s
+        .match_indices('<')
+        .map(|(i, _)| i)
+        .filter(|&i| Some(i) == first || tag_at(s, i))
+        .collect();
+    if cuts.first() != Some(&0) {
+        cuts.insert(0, 0);
+    }
+    cuts.push(s.len());
+    cuts.windows(2)
+        .map(|w| s[w[0]..w[1]].to_string())
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// The value of `name="..."` in a tag.
+fn attr_name(tag: &str) -> Option<String> {
+    let mut rest = tag;
+    while let Some(i) = rest.find("name") {
+        let after = rest[i + 4..].trim_start();
+        if let Some(after) = after.strip_prefix('=') {
+            if let Some(v) = after.trim_start().strip_prefix('"') {
+                return v.find('"').map(|j| v[..j].to_string());
             }
         }
+        rest = &rest[i + 4..];
+    }
+    None
+}
+
+/// `<parameter name="x">value</parameter>`: (name, value).
+fn parameter(s: &str) -> Option<(String, String)> {
+    if !s.starts_with("<parameter") || !tag_at(s, 0) {
+        return None;
+    }
+    let i = s.find("name")?;
+    let after = s[i + 4..]
+        .trim_start()
+        .strip_prefix('=')?
+        .trim_start()
+        .strip_prefix('"')?;
+    let j = after.find('"')?;
+    let name = after[..j].to_string();
+    let value = after[j + 1..].trim_start().strip_prefix('>')?;
+    let value = value.strip_suffix("</parameter>").unwrap_or(value);
+    Some((name, value.to_string()))
+}
+
+fn command_verb(v: &str) -> bool {
+    let v = VERB_ALIASES.iter().find(|(a, _)| *a == v).map_or(v, |(_, b)| b);
+    VERBS.contains(&v)
+}
+
+/// `invoke_lines`: the command lines a tool call written as text may mean,
+/// best first. `<invoke name="press"><parameter name="target">#8</parameter>`
+/// is `press #8`; a parameter named like a verb names it. Values that are not
+/// one word, number or #id are quoted in the first try.
+pub fn invoke_lines(name: &str, params: &[(String, String)]) -> Vec<String> {
+    let mut verb = lower(strip(name));
+    let mut vals: Vec<String> = params
+        .iter()
+        .map(|(_, v)| strip(v).to_string())
+        .filter(|v| !v.is_empty())
+        .collect();
+    if !command_verb(&verb) {
+        let Some(named) = params.iter().find(|(k, _)| command_verb(&lower(strip(k)))) else {
+            return vec![];
+        };
+        verb = lower(strip(&named.0));
+        vals = params
+            .iter()
+            .filter(|p| *p != named && !strip(&p.1).is_empty())
+            .map(|(_, v)| strip(v).to_string())
+            .collect();
+        vals.insert(0, strip(&named.1).to_string());
+    }
+    let word = |v: &str| {
+        let n = v.strip_prefix('#').unwrap_or(v);
+        let n = n.strip_prefix('-').unwrap_or(n);
+        (!n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+            || (!v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || "+_.-".contains(c)))
+    };
+    let q = |v: &String| {
+        if word(v) || (v.chars().count() >= 2 && v.starts_with('"') && v.ends_with('"')) {
+            v.clone()
+        } else {
+            quote(v)
+        }
+    };
+    let join = |vs: Vec<String>| strip(&[vec![verb.clone()], vs].concat().join(" ")).to_string();
+    let plain = join(vals.clone());
+    let quoted = join(vals.iter().map(q).collect());
+    if quoted == plain {
+        vec![plain]
+    } else {
+        vec![quoted, plain]
+    }
+}
+
+#[cfg(test)]
+mod invoke_tests {
+    use super::*;
+
+    fn run(text: &str) -> Vec<String> {
+        let mut p = LineParser::new(Some(576), Some(1280), PIXELS, None, false).unwrap();
+        let mut out = p.feed(text);
+        out.extend(p.flush());
+        out.into_iter()
+            .map(|p| match p {
+                Parsed::Command(c) => c.raw,
+                Parsed::Rejected(r) => format!("rejected {}", r.raw),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_text_tool_call_reads_as_the_command_line_it_spells() {
+        assert_eq!(
+            run(
+                "Tap it.\n<invoke name=\"click\">\n<parameter name=\"x\">288</parameter>\n<parameter name=\"y\">1192</parameter>\n"
+            ),
+            ["click 288 1192"]
+        );
+        assert_eq!(
+            run("<invoke name=\"ask\">\n<parameter name=\"question\">Turn off auto-rotate?</parameter>\n"),
+            ["ask \"Turn off auto-rotate?\""]
+        );
+        assert_eq!(
+            run("<invoke name=\"open\"><parameter name=\"app\">Google Play Store</parameter></invoke>"),
+            ["open \"Google Play Store\""]
+        );
+        assert_eq!(
+            run("<parameter name=\"press\">enter</parameter>\n</invoke>"),
+            ["press enter"]
+        );
+        assert_eq!(
+            run("<invoke>\npress enter\n</invoke>\nscroll 288 900 0 600"),
+            ["press enter", "scroll 288 900 0 600"]
+        );
+        assert!(run("<invoke name=\"scroll\">\n</invoke>").is_empty());
     }
 }

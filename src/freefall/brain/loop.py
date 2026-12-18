@@ -76,6 +76,8 @@ MAX_DONE_DOUBTS = 2
 # message alone ("the same actions kept repeating") told the user nothing.
 CLOSING_REPORT_STATUSES = ("stuck", "max_turns", "timeout")
 CLOSING_REPORT_TIMEOUT_S = 15.0
+# Room for adaptive thinking: the report itself is a sentence or two.
+CLOSING_REPORT_MAX_TOKENS = 1000
 CLOSING_REPORT_PROMPT = (
     "You were operating the user's device to do a task, and the task has ended without finishing. "
     "You can no longer act. Write one or two short, plain sentences to the user: what you could not do "
@@ -1744,7 +1746,9 @@ class Brain:
         parts: list[str] = []
 
         async def ask() -> None:
-            async for chunk in self.provider.stream(messages, images=[frame] if frame else [], max_tokens=300):
+            async for chunk in self.provider.stream(
+                messages, images=[frame] if frame else [], max_tokens=CLOSING_REPORT_MAX_TOKENS
+            ):
                 parts.append(chunk)
 
         try:

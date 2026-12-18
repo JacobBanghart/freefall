@@ -14,7 +14,7 @@ use freefall_client_core::transport::Transport;
 use freefall_gate::{Platform, Rules};
 use freefall_lines::commands::{LineParser, PIXELS};
 use freefall_lines::{Command, Parsed};
-use freefall_pycompat::text::repr;
+use freefall_pycompat::text::{lower, repr};
 use serde_json::{Value, json};
 
 use crate::Config;
@@ -51,6 +51,13 @@ const MAX_RECOVERIES: u32 = 2;
 /// Done claims the done check may send back in one task; the next one ends the
 /// task as unverified, with the claim (a multi-step report looped 60 turns).
 const MAX_DONE_DOUBTS: u32 = 2;
+/// A task that ends stuck or out of steps or time gets one more model call,
+/// with no actions, for a plain report (`CLOSING_REPORT_PROMPT` in loop.py).
+const CLOSING_REPORT_STATUSES: &[&str] = &["stuck", "max_turns", "timeout"];
+pub const CLOSING_REPORT_PROMPT: &str = "You were operating the user's device to do a task, and the task has ended \
+without finishing. You can no longer act. Write one or two short, plain sentences to the user: what you could not \
+do and why, from what you saw on screen and the steps you ran. Start with \"I couldn't\". No commands, no markup, \
+no apology.";
 /// After a stale or off-target refusal, how long to wait for the screen to update
 /// (Python's FRESH_FRAME_WAIT_S).
 const FRESH_FRAME_WAIT: Duration = Duration::from_secs(5);
@@ -66,6 +73,8 @@ pub struct Outcome {
     pub turns: u32,
     pub commands: u32,
     pub failed_model: String,
+    /// `summary` is the closing report of a run that did not finish.
+    pub closing_report: bool,
 }
 
 impl Outcome {
@@ -75,6 +84,7 @@ impl Outcome {
             summary: String::new(),
             error: None,
             turns: 0,
+            closing_report: false,
             commands: 0,
             failed_model: String::new(),
         }
@@ -153,6 +163,11 @@ pub fn failure_message(o: &Outcome) -> String {
         "stopped" | "cancelled" => "Task stopped".into(),
         _ => with("Task ended without verification".into()),
     };
+    if o.closing_report && !o.summary.is_empty() {
+        // The model's closing report: what it found and could not do.
+        let report = o.summary.split_whitespace().collect::<Vec<_>>().join(" ");
+        return format!("{text} {report}").chars().take(500).collect();
+    }
     text.chars().take(300).collect()
 }
 
@@ -247,6 +262,10 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
         self.w.emit(ev::TASK_UPDATED, state);
         self.w.set_label("Thinking");
         let mut o = self.turns();
+        if CLOSING_REPORT_STATUSES.contains(&o.status.as_str()) && o.summary.is_empty() && !self.w.stopped {
+            o.summary = self.closing_report(&o);
+            o.closing_report = !o.summary.is_empty();
+        }
         if o.status == "stopped" && self.w.stopped && o.summary.is_empty() {
             // The user's own Stop, as the Python session logs it.
             o.status = "cancelled".into();
@@ -350,7 +369,11 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                     o.summary = summary;
                     o.error = Some(format!(
                         "model said done but the done check says p={p:.2} < 0.5 ({})",
-                        if turn < self.cfg.max_turns { "doubted three times" } else { "no turns left" }
+                        if turn < self.cfg.max_turns {
+                            "doubted three times"
+                        } else {
+                            "no turns left"
+                        }
                     ));
                     break;
                 }
@@ -432,7 +455,7 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             }),
             max_tokens: self.cfg.max_tokens,
             effort: self.cfg.effort.clone(),
-            stop_sequences: vec!["<invoke".into()],
+            stop_sequences: vec!["</invoke>".into()],
         });
         let reply = match reply {
             Ok(r) => r,
@@ -491,13 +514,16 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
         match reply.stop_reason.as_deref() {
             Some("max_tokens") => self.cut_off += 1,
             Some("stop_sequence") => {
-                // It began a tool call written as text (TICKETS.md #19).
+                // It wrote a tool call as text (TICKETS.md #19): the reply
+                // stopped at its end and the parser read it as a line.
                 self.pseudo_tool += 1;
-                self.feedback.push(
-                    "Your last reply stopped at an <invoke> block. You have no tools here: write each command \
-                     as a plain line, for example press #4 or scroll 288 900 0 600."
-                        .into(),
-                );
+                if n_cmds == 0 {
+                    self.feedback.push(
+                        "Your last reply had an <invoke> block I could not read as a command. You have no tools \
+                         here: write each command as a plain line, for example press #4 or scroll 288 900 0 600."
+                            .into(),
+                    );
+                }
             }
             _ => {}
         }
@@ -751,7 +777,11 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             // newer frame comes, say that, not just that the line failed.
             let seq = self.w.frame.as_ref().map_or(0, |f| f.seq);
             let deadline = Instant::now() + FRESH_FRAME_WAIT;
-            if !self.w.wait_until(deadline, |w| w.frame.as_ref().is_some_and(|f| f.seq > seq)) && !self.w.stopped {
+            if !self
+                .w
+                .wait_until(deadline, |w| w.frame.as_ref().is_some_and(|f| f.seq > seq))
+                && !self.w.stopped
+            {
                 return Flow::Stop(format!(
                     "the screen stopped updating after {line}: it probably opened something outside the app I \
                      can use (a system dialog or another app), which I can't see or control"
@@ -797,7 +827,15 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             self.repeat_streak = 0;
         }
         self.prev_actions = acts.clone();
-        self.history.push(acts.clone());
+        // A wait between the same two steps does not make it a new step.
+        let moves: Vec<String> = acts
+            .iter()
+            .filter(|a| !lower(a.split(' ').next().unwrap_or("")).eq("wait"))
+            .cloned()
+            .collect();
+        if !moves.is_empty() {
+            self.history.push(moves);
+        }
         if self.after_cycle(o) {
             return true;
         }
@@ -979,6 +1017,71 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
         // A check that failed does not hold the task back (the Python brain
         // then asks the screen-only check, which the local decider answers 0.5).
         p_value
+    }
+
+    /// One model call with no actions: a sentence or two for the user on
+    /// what could not be done (`_closing_report`). Empty when it fails.
+    fn closing_report(&mut self, o: &Outcome) -> String {
+        let why = match o.status.as_str() {
+            "stuck" => "it kept repeating the same steps without progress",
+            "max_turns" => "it used its step limit",
+            _ => "it used its time limit",
+        };
+        let recent: Vec<String> = self
+            .confirmed
+            .iter()
+            .rev()
+            .take(30)
+            .rev()
+            .map(|c| redact_typed(c))
+            .collect();
+        let steps = if recent.is_empty() {
+            "none".to_string()
+        } else {
+            recent.join("; ")
+        };
+        let frame = self.w.frame.clone();
+        let mut user = format!(
+            "Task: {}\nIt ended because {why}.\nSteps you ran, oldest first: {steps}\n",
+            self.title
+        );
+        if frame.is_some() {
+            user.push_str("The image is the last screen.");
+        }
+        let reply = self.llm.complete(LlmRequest {
+            model: self.cfg.model.clone(),
+            system: CLOSING_REPORT_PROMPT.into(),
+            cache_system: false,
+            user,
+            image: frame.map(|f| Image {
+                bytes: f.jpeg.clone(),
+                mime: "image/jpeg".into(),
+            }),
+            max_tokens: 1000, // room for adaptive thinking (CLOSING_REPORT_MAX_TOKENS)
+            effort: self.cfg.effort.clone(),
+            stop_sequences: Vec::new(),
+        });
+        match reply {
+            Ok(r) => {
+                self.usage.input += r.usage.input;
+                self.usage.output += r.usage.output;
+                self.usage.cache_read += r.usage.cache_read;
+                let report: String = r
+                    .text
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(400)
+                    .collect();
+                self.rec.event("closing_report", json!({ "report": report }));
+                report
+            }
+            Err(e) => {
+                self.rec.event("closing_report", json!({ "error": e }));
+                String::new()
+            }
+        }
     }
 
     /// Tell the client how the task ended, and log the run.

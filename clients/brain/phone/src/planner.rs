@@ -164,6 +164,9 @@ fn recovery_hint(code: &str) -> Option<&'static str> {
         }
         "element_disabled" => "that element is disabled right now. Look at the screenshot for what must happen first.",
         "off_target_element" => "that element is not in the app you are working in. Use the elements listed this turn.",
+        "accessibility" => {
+            "Android would not do that on the element; an earlier line may have changed the screen. Use this turn's screenshot and elements."
+        }
         _ => return None,
     })
 }

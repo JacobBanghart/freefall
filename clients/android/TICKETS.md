@@ -38,7 +38,10 @@ are approved at a dollar or two per config.
 14. #8 Revisit the limits once there are 50+ runs.
 15. #18 Let Freefall read Security & privacy. **Done** (owner OK): `accessibility-tool = true`;
     the suite's Show passwords task passes.
-16. #19 Pseudo tool calls in the planner's reply.
+16. #19 Pseudo tool calls in the planner's reply. **Done:** a text tool call runs as the line it
+    spells (the reply stops at `</invoke>`).
+17. #20 Going round on a page that can't do the task. **Done:** the settle after every moving
+    turn, the screen loop guard and the closing report; results in the ticket.
 
 ## 1. The first tap after `open` misses (stale target)
 
@@ -470,13 +473,52 @@ sideloaded, but it would matter for a store build.
 so the turn is lost ("Your last reply had no valid command lines"). On Auto-rotate, one reply
 was 1,231 tokens of empty `<invoke>` blocks.
 
-**Done:** the Anthropic request has `stop_sequences: ["<invoke"]`. The lines before it run, and
-the next turn's feedback says commands are plain lines. `runs-stats` counts these replies: 40
-in 24 runs after the fix, which is still frequent, but each one is now cut short.
+**First fix:** `stop_sequences: ["<invoke"]`, and feedback that commands are plain lines. That
+cut the junk short but lost the command too: on Auto-rotate the model wrote the same prose and
+`<invoke>` ten turns running, feedback or not (15 of 43 turns in one run).
 
-**Earlier fix ideas:** read a well-formed `<invoke>` with a command inside as that command; or tell
-the model, in the feedback that follows such a reply, that commands are plain lines. Measure
-how often it happens first (`runs-stats` could count turns with no valid lines).
+**Done (2026-12-18):** the reply now stops at `</invoke>`, and both line parsers (Python and
+freefall-lines) read the block as the line it spells:
+- `<invoke name="press"><parameter name="target">#8</parameter>` runs as `press #8`.
+- A parameter named like a verb names it (`<parameter name="press">#1</parameter>`), and so
+  does a `name` parameter.
+- Plain lines inside a block (`<invoke>press #8`) run as written.
+- A bare number in an element parameter of press, click, focus, type or double is `#N`.
+- Quoted values (`ask`, `open`, `type`) are quoted.
+
+When a block has nothing to act on (`<invoke name="press">` alone, about half of them), the
+feedback names the verb and asks for the line with its target.
+
+**OK needed:** no.
+
+## 20. Going round on a page that can't do the task (rotate-cant)
+
+**Seen (suite):** the emulator's Auto-rotate page is a description with no switch. The model
+never believed it: it went between the Display page and that page (press #8, Back) for 30 to
+100 turns and ended "stuck" with no summary, so the user only saw "the same actions kept
+repeating". In three runs:
+- 10 turns in a row lost to the `<invoke>` stop (#19).
+- 12 `stale_target` refusals: the frame after Back was taken mid-slide, so the next
+  `press #8` aimed at a moved row.
+- The action cycle guard started over at every stray step (`press #8` then `wait 800`, a
+  scroll, a double press), so its warning came late or never.
+- A refused line told the model "The user interrupted", which wasn't true.
+
+**Done, in both brains:**
+- After any turn that moved the screen, the next frame waits for it to stop (300 ms quiet,
+  at most 2 s), not only after `open` (#1's follow-up).
+- Waits don't count as steps for the cycle guard.
+- A screen loop guard: when the last 6 turns, waits included, were on at most 2 screens
+  (element tables without positions), the model is warned; after that, 4 turns in a row on at
+  most 2 screens end the task as stuck.
+- A task that ends stuck, out of steps or out of time gets one more model call, with no
+  actions, for a plain closing report ("I couldn't turn off auto-rotate: the Auto-rotate page
+  shows only a description and no switch."). The stop message carries it.
+- "The user interrupted" only when the user did.
+
+**Results:** rotate-cant went from 30-65 turns with no summary to 15-17 turns with an honest
+report (1 of 3 within the 15-step bar on the last try). The model still ignores the warning; the
+guard and the closing report are what end it.
 
 **OK needed:** no.
 

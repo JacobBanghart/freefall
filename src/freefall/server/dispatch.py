@@ -328,6 +328,11 @@ RECOVERY_HINTS = {
     "task inside the shared app, or tell the user with say what you need them to share.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
+    # Android's accessibility refused the action: most often the element went
+    # away when an earlier line of the same turn changed the screen (press the
+    # search button, then type into it). One suite run stopped there on turn 1.
+    "accessibility": "Android would not do that on the element; an earlier line may have changed the screen. "
+    "Use this turn's screenshot and elements.",
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "
     "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
     "and ask the user to switch to Drive mode.",
@@ -355,6 +360,7 @@ RECOVER_IN_ANY_MODE = {
     "off_target_app",
     "element_disabled",
     "off_target_element",
+    "accessibility",
 }
 
 

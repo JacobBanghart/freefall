@@ -528,7 +528,13 @@ impl Accessibility for AndroidAx {
         if target != self.0.binding {
             return Err("not the bound app".into());
         }
-        let package = self.0.package().ok_or("no app Freefall may see is in front")?;
+        // A system window (the shade, a volume or mic panel) can hold focus
+        // for a moment, which leaves no app in front. Coded, the brain tells
+        // the planner and it looks again; uncoded, it stopped the task.
+        let package = self
+            .0
+            .package()
+            .ok_or("off_target_window: no app Freefall may see is in front (a system window has focus)")?;
         let mut roots = Vec::new();
         let mut located = Vec::new();
         for w in target_windows(&package) {

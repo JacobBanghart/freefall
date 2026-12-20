@@ -209,6 +209,9 @@ def test_recoverable_table_and_prompts():
     assert recoverable("off_target_app: com.android.chrome", "drive") == RECOVERY_HINTS["off_target_app"]
     # Android refused the element action (it went away earlier in the turn): nothing ran.
     assert recoverable("accessibility: refused", "drive") == RECOVERY_HINTS["accessibility"]
+    # Android: a system window (the shade) held focus for a moment, so no app was in front.
+    no_app = "off_target_window: no app Freefall may see is in front (a system window has focus)"
+    assert recoverable(no_app, "drive") == RECOVERY_HINTS["off_target_window"]
     for mode in ("drive", "guide"):
         assert recoverable("no_target_app", mode) is None
     for error in ("stale_target", "open_failed", "", None, "deny"):

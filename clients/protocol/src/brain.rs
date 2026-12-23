@@ -65,6 +65,9 @@ pub struct SessionCreate {
     pub platform: Option<Platform>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_notes: Option<bool>,
+    /// The apps the user can open, by name (a phone's launcher).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apps: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

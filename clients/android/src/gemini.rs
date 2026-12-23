@@ -138,7 +138,7 @@ mod tests {
     fn a_bad_key_is_refused_by_gemini_live() {
         let g = Gemini::new("not-a-real-key".into());
         let result = g.connect(freefall_phone_brain::live::URL).and_then(|mut s| {
-            s.send(&freefall_phone_brain::live::setup().to_string())?;
+            s.send(&freefall_phone_brain::live::setup(&[]).to_string())?;
             for _ in 0..100 {
                 if let Some(m) = s.recv(Duration::from_millis(100))? {
                     return Ok(m);

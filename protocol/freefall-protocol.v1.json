@@ -148,7 +148,8 @@
         "capture": {"enum": ["screen", "app"]},
         "confirmations": {"type": "boolean"},
         "platform": {"enum": ["macos", "windows", "linux", "android"], "description": "The keyboard the planner writes for: ctrl shortcuts on windows and linux, cmd on macos. android: a phone, so the planner writes taps (click), long presses (click X Y right), swipes (drag, scroll), press escape for Back and press home for Home. Absent: the brain assumes its own OS."},
-        "app_notes": {"type": "boolean"}
+        "app_notes": {"type": "boolean"},
+        "apps": {"type": "array", "items": {"type": "string", "maxLength": 256}, "maxItems": 300, "description": "The names of the apps the user can open, when the client may open any of them (a phone's launcher). The planner and the Live model get them, to match what the user said to an app. Never written to the run log."}
       },
       "examples": [{"client": "Freefall.app/0.2", "displays": [{"id": 1, "width_pt": 1512, "height_pt": 982, "scale": 2, "origin": [0, 0]}], "modes": ["dry-run"], "mode": "dry-run", "input_backend": "dry-run", "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]}]
     },

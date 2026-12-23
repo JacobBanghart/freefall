@@ -25,7 +25,7 @@ from typing import Any
 
 from PIL import Image, ImageChops
 
-from .. import draw
+from .. import device_apps, draw
 from ..commands import POINTER, VERB_ALIASES, Command, Rejected, parse_line
 from ..decide.base import Question
 from ..types import Frame, ToolSpec
@@ -366,6 +366,8 @@ class LiveAgent:
         if self._notes() is not None:
             extra.append(REMEMBER_TOOL)
             line += REMEMBER_LINE
+        if apps := getattr(self.s, "apps", None):
+            line += device_apps.voice_line(apps)
         if self.delegate_all:
             await self.backend.connect(voice_prompt(platform) + line, VOICE_TOOLS + extra)
         else:

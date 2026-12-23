@@ -125,6 +125,7 @@ pub fn spawn(settings: Settings, ui: impl Fn(Update) + Send + 'static) -> Handle
     let (cmds, cmd_rx) = mpsc::channel();
     let (confirms, confirm_rx) = mpsc::channel();
     thread::spawn(move || {
+        start_log_file();
         let reason = keep_connected(&settings, &cmd_rx, &confirm_rx, &ui);
         log::info!("freefall: {reason}");
         log_to_file(&reason);
@@ -145,9 +146,10 @@ fn keep_connected(s: &Settings, cmds: &Receiver<Cmd>, confirms: &Receiver<bool>,
     let mut ever_connected = false;
     let mut tries = 0usize;
     let mut text: Option<String> = None;
+    let mut carry = Carry::default();
     loop {
         let mut connected = false;
-        let result = run(s, cmds, confirms, ui, &mut connected, text.take());
+        let result = run(s, cmds, confirms, ui, &mut connected, text.take(), &mut carry);
         ever_connected |= connected;
         let e = match result {
             Ok(()) => return "Session ended. Connect to start again.".to_string(),
@@ -160,19 +162,77 @@ fn keep_connected(s: &Settings, cmds: &Receiver<Cmd>, confirms: &Receiver<bool>,
         let wait = RECONNECT_WAITS[tries.min(RECONNECT_WAITS.len() - 1)];
         tries += 1;
         say(ui, format!("session lost: {e}; reconnecting in {wait} s"));
+        if connected {
+            carry.lost = Some(Instant::now());
+        }
+        if let Some(t) = &carry.task {
+            say(ui, format!("to resume after reconnecting: {t}"));
+        }
         ui(Update::Busy(false));
-        ui(Update::Live(false));
+        // Live stays on through a reconnect: the microphone keeps running (it
+        // can't start again from behind another app) and Live starts again
+        // on the new session. What is said meanwhile is lost.
         ui(Update::Status(format!("Reconnecting to {} in {wait} s…", s.brain)));
         // A request typed meanwhile reconnects at once and goes when connected.
-        match cmds.recv_timeout(Duration::from_secs(wait)) {
-            Ok(Cmd::Text(t)) => text = Some(t),
-            Ok(Cmd::Stop | Cmd::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return "Session ended. Connect to start again.".to_string()
+        let until = Instant::now() + Duration::from_secs(wait);
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
             }
-            Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            match cmds.recv_timeout(left) {
+                Ok(Cmd::Text(t)) => {
+                    text = Some(t);
+                    break;
+                }
+                Ok(Cmd::Stop | Cmd::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return "Session ended. Connect to start again.".to_string()
+                }
+                Ok(Cmd::LiveStop) => {
+                    carry.live = false;
+                    ui(Update::Live(false));
+                }
+                Ok(_) => {} // the microphone's audio, with nowhere to go yet
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+            }
         }
     }
 }
+
+/// What a lost connection hands to the next one.
+#[derive(Default)]
+struct Carry {
+    /// Live was on: it starts again once reconnected.
+    live: bool,
+    /// The task active when it was lost (the brain cancels it when the
+    /// socket closes): sent again, so the work goes on.
+    task: Option<String>,
+    /// When it was lost.
+    lost: Option<Instant>,
+}
+
+/// Longer than this without the brain and the cut-off task is not taken up
+/// again: the user has moved on, and the phone must not start acting by itself.
+const RESUME_WITHIN: Duration = Duration::from_secs(120);
+
+impl Carry {
+    /// The task to take up again after a gap of `gone`, once. A request typed
+    /// meanwhile replaces it: the brain runs one at a time.
+    fn resume(&mut self, gone: Duration, typed: bool) -> Option<String> {
+        self.task.take().filter(|_| !typed && gone <= RESUME_WITHIN)
+    }
+}
+
+/// A task cut off by a lost connection, as the brain gets it again.
+fn resumed(title: &str) -> String {
+    if title.ends_with(RESUMED_NOTE) {
+        return title.to_string(); // cut off again
+    }
+    format!("{title} {RESUMED_NOTE}")
+}
+
+const RESUMED_NOTE: &str =
+    "(The connection dropped while you were doing this. Check the screen for what is already done, then finish it.)";
 
 /// The app a session works in: the bound one, or with the whole phone the
 /// one last seen in front.
@@ -210,13 +270,18 @@ fn run(
     ui: &impl Fn(Update),
     connected: &mut bool,
     text: Option<String>,
+    carry: &mut Carry,
 ) -> Result<(), String> {
-    start_log_file();
     let (b, shared) = backends::backends(&s.reach);
     let mut cfg = ClientConfig::new(CLIENT_NAME);
     cfg.mode = s.mode;
     cfg.drive_consent = s.mode == Mode::Drive; // the user picked Drive in the app
     cfg.live = true;
+    // With the whole phone, the models get the names of its apps: speech heard
+    // a little wrong still finds the app that was meant.
+    if matches!(s.reach, Reach::Phone) {
+        cfg.apps = backends::app_names(ferrotwin_apps::launcher_apps().into_iter().map(|a| (a.package_name, a.label)));
+    }
     // Confirmations wait for Approve or Deny while the session keeps pumping.
     cfg.confirm = ConfirmPolicy::Ask;
     cfg.scope = CaptureScope::Private {
@@ -247,11 +312,11 @@ fn run(
         // after a model call in flight returns.
         freefall_phone_brain::spawn_with_live(brain_end, Claude::new(key.trim().to_string()), brain_cfg, live);
         let c = Client::new(cfg, client_end, b);
-        return session(c, shared, s, cmds, confirms, ui, connected, text);
+        return session(c, shared, s, cmds, confirms, ui, connected, text, carry);
     }
     ui(Update::Status(format!("Connecting to {}", s.brain)));
     let t = WsTransport::connect_with_token(&s.brain, s.token.as_deref(), Duration::from_secs(5))?;
-    session(Client::new(cfg, t, b), shared, s, cmds, confirms, ui, connected, text)
+    session(Client::new(cfg, t, b), shared, s, cmds, confirms, ui, connected, text, carry)
 }
 
 /// One session on `c`, over the network or with the brain on the phone.
@@ -265,6 +330,7 @@ fn session<T: Transport>(
     ui: &impl Fn(Update),
     connected: &mut bool,
     text: Option<String>,
+    carry: &mut Carry,
 ) -> Result<(), String> {
     let created = c.start(Duration::from_secs(5))?;
     *connected = true;
@@ -291,6 +357,23 @@ fn session<T: Transport>(
     if s.open_app {
         bring_forward(ui, &shared);
     }
+    if carry.live {
+        say(ui, "live: on again after reconnecting".into());
+        c.live_start(s.live_provider.as_deref(), s.speak)?;
+    }
+    // Cut off by the lost connection: the work goes on, unless it was long ago.
+    let cut_off = carry.task.clone();
+    let gone = carry.lost.take().map_or(Duration::ZERO, |t| t.elapsed());
+    if let Some(title) = carry.resume(gone, text.is_some()) {
+        say(ui, format!("resuming after {} s: {title}", gone.as_secs()));
+        c.send_text(&resumed(&title))?;
+        carry.task = Some(title); // until the brain says how it goes
+    } else if let Some(title) = cut_off {
+        say(ui, format!("not resumed: {title}"));
+        if text.is_none() {
+            ui(Update::Stopped(format!("The connection was lost and this didn't finish: {title}")));
+        }
+    }
     // Typed while reconnecting.
     if let Some(text) = text {
         say(ui, format!("you: {text}"));
@@ -303,6 +386,8 @@ fn session<T: Transport>(
     let mut no_frame_logged = false;
     // The tasks the brain says are active now.
     let mut running = std::collections::HashSet::new();
+    // The one a lost connection would cut off (its title is in `carry`).
+    let mut active: Option<String> = None;
     // Gemini sends what it hears as growing partials and may never mark one
     // final: the latest is logged once, when it is final or the agent answers.
     let mut heard = String::new();
@@ -400,6 +485,7 @@ fn session<T: Transport>(
                 BrainEvent::LiveState(l) => {
                     ui(Update::Live(l.on));
                     live_on = l.on;
+                    carry.live = l.on;
                     let mut line = format!(
                         "live {} {}",
                         if l.on { "on" } else { "off" },
@@ -461,6 +547,14 @@ fn session<T: Transport>(
                     say(ui, format!("task {} {}: {}", t.task_id, t.state, t.title));
                     // Busy while any task is active (a queued one doesn't end it).
                     let id = t.task_id.to_string();
+                    // What a lost connection would cut off.
+                    if t.state == "active" {
+                        active = Some(id.clone());
+                        carry.task = Some(t.title.clone());
+                    } else if active.as_ref() == Some(&id) {
+                        active = None;
+                        carry.task = None;
+                    }
                     if t.state == "active" {
                         said_from.entry(id.clone()).or_insert(c.said.len());
                         running.insert(id);
@@ -599,14 +693,29 @@ fn say(ui: &impl Fn(Update), line: String) {
     ui(Update::Log(line));
 }
 
-/// `files/freefall.log`: this session's lines, kept after logcat rotates
-/// (a phone's buffer holds minutes). Started over by each session; read with
-/// `adb shell run-as dev.freefall.android cat files/freefall.log`.
+/// `files/freefall.log`: the lines since the user last tapped Connect, kept
+/// after logcat rotates (a phone's buffer holds minutes). Reconnects append
+/// to it; each Connect moves the older logs up to `freefall.log.1` (the one
+/// before) .. `freefall.log.5`, so a dropped connection never loses what led
+/// up to it. Read with `adb shell run-as dev.freefall.android cat files/freefall.log`.
 static LOG_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+const OLD_LOGS: usize = 5;
 
 fn start_log_file() {
-    let path = ferrotwin::platform::data_dir().join("freefall.log");
-    *LOG_FILE.lock().unwrap() = std::fs::File::create(path).ok();
+    let dir = ferrotwin::platform::data_dir();
+    rotate_logs(&dir);
+    *LOG_FILE.lock().unwrap() = std::fs::File::create(dir.join("freefall.log")).ok();
+}
+
+/// freefall.log becomes freefall.log.1, .1 becomes .2, .. and the oldest goes.
+fn rotate_logs(dir: &std::path::Path) {
+    let name = |i: usize| match i {
+        0 => dir.join("freefall.log"),
+        i => dir.join(format!("freefall.log.{i}")),
+    };
+    for i in (0..OLD_LOGS).rev() {
+        let _ = std::fs::rename(name(i), name(i + 1));
+    }
 }
 
 fn log_to_file(line: &str) {
@@ -664,3 +773,46 @@ pub fn play_recording(cmds: Sender<Cmd>, pcm24: Vec<i16>, tail: Duration) {
     });
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_connect_keeps_the_older_logs() {
+        let dir = std::env::temp_dir().join(format!("freefall-logs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+        for i in 0..=OLD_LOGS + 1 {
+            rotate_logs(&dir);
+            std::fs::write(dir.join("freefall.log"), format!("connect {i}")).unwrap();
+        }
+        let last = OLD_LOGS + 1;
+        assert_eq!(read("freefall.log").as_deref(), Some(format!("connect {last}").as_str()));
+        assert_eq!(read("freefall.log.1").as_deref(), Some(format!("connect {}", last - 1).as_str()));
+        assert_eq!(
+            read(&format!("freefall.log.{OLD_LOGS}")).as_deref(),
+            Some(format!("connect {}", last - OLD_LOGS).as_str())
+        );
+        assert_eq!(read(&format!("freefall.log.{}", OLD_LOGS + 1)), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cut_off_task_goes_on_only_soon_after_and_unless_the_user_asked_for_another() {
+        let cut = || Carry { task: Some("read the thread".into()), ..Carry::default() };
+        let mut c = cut();
+        assert_eq!(c.resume(Duration::from_secs(8), false).as_deref(), Some("read the thread"));
+        assert_eq!(c.resume(Duration::from_secs(8), false), None); // once
+        assert_eq!(cut().resume(RESUME_WITHIN + Duration::from_secs(1), false), None);
+        assert_eq!(cut().resume(Duration::from_secs(8), true), None);
+    }
+
+    #[test]
+    fn a_task_cut_off_twice_is_noted_once() {
+        let once = resumed("check the thread for formal verification");
+        assert!(once.starts_with("check the thread for formal verification ("));
+        assert_eq!(resumed(&once), once);
+    }
+}

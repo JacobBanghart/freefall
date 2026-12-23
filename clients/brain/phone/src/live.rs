@@ -67,7 +67,7 @@ pub trait LiveConnect: Send + Sync {
 /// The `setup` message (`build_setup_message` for the voice: audio out with
 /// transcripts both ways, barge-in, low media resolution, a sliding context
 /// window so audio and video run past 2 minutes).
-pub fn setup() -> Value {
+pub fn setup(apps: &[String]) -> Value {
     let voice: Value = serde_json::from_str(VOICE).expect("live_voice.json");
     let declarations: Vec<Value> = voice["tools"]
         .as_array()
@@ -75,10 +75,14 @@ pub fn setup() -> Value {
         .iter()
         .map(|t| json!({"name": t["name"], "description": t["description"], "parameters": t["parameters"]}))
         .collect();
+    let mut prompt = voice["prompt"].as_str().expect("prompt").to_string();
+    if !apps.is_empty() {
+        prompt.push_str(&crate::context::apps_voice_line(apps));
+    }
     json!({"setup": {
         "model": format!("models/{MODEL}"),
         "generationConfig": {"responseModalities": ["AUDIO"], "mediaResolution": "MEDIA_RESOLUTION_LOW"},
-        "systemInstruction": {"parts": [{"text": voice["prompt"]}]},
+        "systemInstruction": {"parts": [{"text": prompt}]},
         "tools": [{"functionDeclarations": declarations}],
         "outputAudioTranscription": {},
         "inputAudioTranscription": {},
@@ -274,6 +278,7 @@ pub fn hub<T: Transport + Send + 'static>(t: T, connect: Arc<dyn LiveConnect>) -
                 wire_tx,
                 live: None,
                 session: String::new(),
+                apps: Vec::new(),
                 started: Instant::now(),
             }
             .run()
@@ -293,6 +298,8 @@ struct Hub<T: Transport> {
     /// The running Live session's inbox.
     live: Option<Sender<ToLive>>,
     session: String,
+    /// The phone's apps by name, from session.create: for Live's prompt.
+    apps: Vec<String>,
     started: Instant,
 }
 
@@ -356,7 +363,12 @@ impl<T: Transport> Hub<T> {
                     Some((k, _)) if k == ev::LIVE_STOP => self.tell_live(ToLive::Stop),
                     // The brain's own events never come from the client.
                     Some((k, _)) if k.starts_with("phone.") => {}
-                    _ => {
+                    k => {
+                        if let Some((k, d)) = k
+                            && k == ev::SESSION_CREATE
+                        {
+                            self.apps = crate::context::clean_apps(&d["apps"]);
+                        }
                         let _ = self.wire_tx.send(Incoming::Text(s));
                     }
                 },
@@ -402,6 +414,7 @@ impl<T: Transport> Hub<T> {
         self.live = Some(tx);
         let live = Live {
             connect: self.connect.clone(),
+            apps: self.apps.clone(),
             emit,
             inbox: rx,
             wire: self.wire_tx.clone(),
@@ -456,6 +469,7 @@ enum ToLive {
 
 struct Live {
     connect: Arc<dyn LiveConnect>,
+    apps: Vec<String>,
     emit: Emit,
     inbox: Receiver<ToLive>,
     wire: Sender<Incoming>,
@@ -505,7 +519,7 @@ impl Live {
 
     fn open(&mut self) -> Result<Box<dyn LiveSocket>, String> {
         let mut socket = self.connect.connect(URL)?;
-        socket.send(&setup().to_string())?;
+        socket.send(&setup(&self.apps).to_string())?;
         let deadline = Instant::now() + SETUP_TIMEOUT;
         while Instant::now() < deadline {
             let Some(msg) = socket.recv(Duration::from_millis(200))? else {
@@ -676,7 +690,7 @@ mod tests {
 
     #[test]
     fn the_setup_has_the_voice_prompt_and_its_tools() {
-        let s = setup();
+        let s = setup(&[]);
         assert_eq!(s["setup"]["model"], "models/gemini-4-live");
         let prompt = s["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
         assert!(

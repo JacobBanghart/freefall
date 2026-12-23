@@ -35,6 +35,9 @@ pub struct ClientConfig {
     /// Advertise the `live` capability: the client streams its microphone
     /// (`audio_in`) and starts Live mode with `live.start`.
     pub live: bool,
+    /// The apps the user can open, by name, when the client may open any of
+    /// them (`apps` in session.create): the models match what was said to one.
+    pub apps: Vec<String>,
 }
 
 impl ClientConfig {
@@ -47,6 +50,7 @@ impl ClientConfig {
             confirm: ConfirmPolicy::Deny,
             platform: platform_of(client_name).map(str::to_string),
             live: false,
+            apps: Vec::new(),
         }
     }
 }
@@ -188,6 +192,8 @@ impl<T: Transport> Client<T> {
             capabilities,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
             platform: self.cfg.platform.clone(),
+            // The schema's maxItems.
+            apps: self.cfg.apps.iter().take(300).cloned().collect(),
         };
         self.send(ev::SESSION_CREATE, &create)?;
         let deadline = Instant::now() + timeout;

@@ -218,6 +218,16 @@ pub fn find_app(apps: &[(String, String)], name: &str) -> Option<(String, String
         })
 }
 
+/// The names of the phone's apps for the models, in alphabetical order and
+/// once each. Never Freefall.
+pub fn app_names(apps: impl IntoIterator<Item = (String, String)>) -> Vec<String> {
+    let mut names: Vec<String> =
+        apps.into_iter().filter(|(p, l)| p != APP_ID && !l.trim().is_empty()).map(|(_, l)| l).collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup();
+    names
+}
+
 /// The launcher labels closest to `name` (at most three, best first), for
 /// the planner to try when nothing matches: labels sharing the most letter
 /// pairs with it. Never Freefall.
@@ -841,7 +851,9 @@ fn type_through(shared: &Shared, found: &Located, text: &str) -> Result<&'static
             }
         }
         if std::time::Instant::now() >= until {
-            return Err("bad_command: that element is not a text field, and tapping it focused none".into());
+            // Coded so the brain looks again: a slow search screen may have
+            // opened by then (as bad_command it ended the task).
+            return Err("accessibility: that element is not a text field, and tapping it focused none yet".into());
         }
     }
 }

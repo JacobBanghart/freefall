@@ -15,7 +15,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from .. import draw, instant
+from .. import device_apps, draw, instant
 from ..app_notes import AppNotes
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
@@ -306,6 +306,7 @@ class Session:
         # the app with memory.set. Held in this session only, never written
         # here; it reaches only the planner prompt.
         self.memory = ""
+        self.apps: list[str] = []  # the phone's apps by name (session.create), for the prompts
         self.user_tasks = set()  # task ids the user started in the app (origin "user")
         self.routines = {}  # supplied by this client only, never read from another session
         self.displays = {}  # display id -> session.create display info (origin, size in points)
@@ -415,6 +416,7 @@ class Session:
         self.platform = platform
         if data.get("app_notes") is False:
             self.app_notes = False
+        self.apps = device_apps.clean_apps(data.get("apps"))
         await self.emit(
             "session.created",
             session=self.id,
@@ -881,6 +883,10 @@ class Session:
             state_hint.pop("pointer", None)  # a touch screen has none; the phone sends 0,0
         if state_hint:
             b.hints.append("Client state (untrusted): " + json.dumps(state_hint)[:1024])
+        if planning and self.apps and not guide:
+            hint = device_apps.planner_hint(self.apps)
+            b.hints.append(hint)
+            b.private_hints.append(hint)  # in the prompt, never in the run log
         if planning and self.memory:
             hint = memory_hint(self.memory)
             b.hints.append(hint)
@@ -959,7 +965,16 @@ class Session:
             intent = instant.match(
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
-            if intent is not None:
+            # A name that is none of the phone's apps is likely misheard: the
+            # planner has the list and picks the one that was meant.
+            unknown = (
+                intent is not None
+                and intent.kind == "open"
+                and self.apps
+                and ":" not in intent.text  # a link or mail address, not an app
+                and not device_apps.knows(self.apps, intent.text)
+            )
+            if intent is not None and not unknown:
                 return self.start_instant(text, intent, mode, decider, user=user)
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
@@ -1194,7 +1209,12 @@ class Session:
                         else "stopped"
                     )
                 )
-                why = self.INSTANT_ERRORS.get(why.split(":")[0], why)
+                code, _, detail = why.partition(":")
+                detail = " ".join(detail.split())[:200]
+                # The client's words say which name it looked for and the
+                # closest it has: without them "open up the T3 Code app" read
+                # as "no app by that name" beside a suggestion of T3 Code.
+                why = detail if code == "open_not_found" and detail else self.INSTANT_ERRORS.get(code, why)
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
             else:
                 status = "done"

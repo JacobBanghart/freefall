@@ -76,6 +76,8 @@ from ws_test_server import socket_dir, ws_connection
         ("open\tSafari", "open", dict(text="Safari")),
         ("open\u00a0Safari", "open", dict(text="Safari")),
         ("open the Downloads folder", "open", dict(text="Downloads")),
+        ("open up the T3 Code app", "open", dict(text="T3 Code")),
+        ("open up Maps", "open", dict(text="Maps")),
         ("open System Settings", "open", dict(text="System Settings")),
         ("open ~/Projects", "open", dict(text="~/Projects")),
     ],
@@ -416,6 +418,24 @@ def test_instant_runs_through_gate_and_mode(monkeypatch):
             assert "did not run" in err["message"]
             await asyncio.wait_for(s.job, 1)
             assert not any(v == "type" for _, v, _ in s.acted)
+
+    asyncio.run(run())
+
+
+def test_an_app_not_found_says_the_name_looked_for_and_the_closest(monkeypatch):
+    # "open up the T3 Code app" once looked for "up the T3 Code"; the error
+    # said only "no app by that name" beside a suggestion of T3 Code.
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("drive") as (ws, s):
+            await send(ws, "input.text.append", text="open up the T3 Code app")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == 'open "T3 Code"'
+            await ack(ws, c, ok=False, error='open_not_found: no app named "T3 Codes"; closest: T3 Code')
+            err = await until(ws, "error", code="instant")
+            assert err["message"].endswith('did not run: no app named "T3 Codes"; closest: T3 Code')
+            await asyncio.wait_for(s.job, 1)
 
     asyncio.run(run())
 

@@ -110,7 +110,8 @@ While Freefall is at work (Live listening, or a task running), the screen's edge
 Start Live turns on the mic while Freefall is in front, because Android silences a mic started from
 the background. It then brings the bound app forward. What Live hears and says shows in its
 notification, which also has Stop. Stop ends the session. The app logs to `files/freefall.log`
-(`adb shell run-as dev.freefall.android cat files/freefall.log`).
+(`adb shell run-as dev.freefall.android cat files/freefall.log`). Reconnects append to it; each
+Connect keeps the five logs before it as `freefall.log.1` (newest) to `freefall.log.5`.
 
 To have one model decide and another talk, set `provider` to the planner (for example
 `anthropic:claude-sonnet-5-5`) and `live_delegate = true`. The Live model then only listens and

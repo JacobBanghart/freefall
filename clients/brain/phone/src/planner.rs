@@ -512,6 +512,9 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             hints.push(context::state_hint(&front));
         }
         let logged_hints = hints.clone();
+        if !self.w.apps.is_empty() {
+            hints.push(context::apps_hint(&self.w.apps)); // never in the run log, as the memory
+        }
         if !self.w.memory.is_empty() {
             hints.push(context::memory_hint(&self.w.memory)); // in the prompt, never in the run log
         }

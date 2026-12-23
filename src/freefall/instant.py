@@ -256,7 +256,10 @@ def match(
         return Intent("type", text=body)
 
     if verb == "open" and rest:
-        name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
+        # "open up the T3 Code app": the phrasal "up" is not part of the name
+        # (it searched for "up the T3 Code" and found nothing).
+        name = re.sub(r"^up\s+(?=\S)", "", rest, flags=re.I).strip()
+        name = re.sub(r"^(the|my)\s+", "", name, flags=re.I).strip()
         name = re.sub(r"\s(app|application)$", "", name, flags=re.I).strip()
         name = re.sub(r"\sfolder$", "", name, flags=re.I).strip()
         if (

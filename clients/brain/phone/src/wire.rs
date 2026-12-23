@@ -58,6 +58,8 @@ pub struct Wire<T: Transport> {
     /// client.state: the app in front (only one Freefall may use).
     pub front: Option<String>,
     pub memory: String,
+    /// The phone's apps by name (session.create `apps`).
+    pub apps: Vec<String>,
     /// Requests not started yet.
     pub requests: VecDeque<Request>,
     /// A task runs: a request typed meanwhile is refused.
@@ -85,6 +87,7 @@ impl<T: Transport> Wire<T> {
             table: None,
             front: None,
             memory: String::new(),
+            apps: Vec::new(),
             requests: VecDeque::new(),
             busy: false,
             stopped: false,
@@ -187,6 +190,7 @@ impl<T: Transport> Wire<T> {
         match kind {
             ev::SESSION_CREATE => {
                 self.mode = d["mode"].as_str().unwrap_or("dry-run").to_string();
+                self.apps = crate::context::clean_apps(&d["apps"]);
                 self.session = format!(
                     "s_phone_{:08x}",
                     std::process::id() ^ self.started.elapsed().subsec_nanos()

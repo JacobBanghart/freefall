@@ -364,8 +364,7 @@ ferrotwin::screen! {
             self.open_session(false);
         }
 
-        /// `open_app`: the bound app comes forward at once; Live opens it
-        /// after the microphone starts instead.
+        /// `open_app`: the bound app comes forward at once.
         fn open_session(&mut self, open_app: bool) {
             if self.running {
                 return;
@@ -434,7 +433,7 @@ ferrotwin::screen! {
 
         fn toggle_live(&mut self) {
             if !self.running {
-                // One tap: connect, then Live opens the chosen app itself.
+                // One tap: connect, then Live.
                 self.open_session(false);
                 if !self.running {
                     return;
@@ -450,7 +449,6 @@ ferrotwin::screen! {
             if !self.recording.is_empty() || !self.spoken_request.is_empty() {
                 // Emulator tests: a request played in instead of the microphone.
                 let _ = cmds.send(Cmd::LiveStart);
-                let _ = cmds.send(Cmd::OpenApp);
                 if !self.recording.is_empty() {
                     let path = ferrotwin::platform::data_dir().join(&self.recording);
                     play_wav(path, cmds);
@@ -476,12 +474,13 @@ ferrotwin::screen! {
                 return;
             }
             // The order matters: Android lets the microphone service start only
-            // while Freefall is on screen, so it starts first; then Live; then
-            // the bound app comes forward.
+            // while Freefall is on screen, so it starts first; then Live. The
+            // user stays here: a task brings the app it works in forward
+            // (task.updated active). Going to the last app used at once threw
+            // the user into whatever that was, such as Settings.
             ferrotwin_microphone::start_foreground(live_notice_text("Listening. Say what you need."));
             let _ = cmds.send(Cmd::LiveStart);
             start_mic(cmds.clone());
-            let _ = cmds.send(Cmd::OpenApp);
             self.status = "Live: listening".into();
         }
 

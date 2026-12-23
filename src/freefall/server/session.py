@@ -15,6 +15,8 @@ from io import BytesIO
 
 from PIL import Image
 
+from websockets.exceptions import ConnectionClosed
+
 from .. import device_apps, draw, instant
 from ..app_notes import AppNotes
 from ..audio.local_speech import LocalSpeechError, is_local
@@ -359,6 +361,20 @@ class Session:
             return None
         finally:
             self.pending.pop(key, None)
+
+    async def link_was_frozen(self):
+        """Ask the client for a sign of life and wait for it: True when it
+        took over a second (a phone's mobile link froze, and is back). The
+        connection's own keepalive bounds the wait."""
+        ping = getattr(self.ws, "ping", None)
+        if ping is None:
+            return False
+        began = time.monotonic()
+        try:
+            await (await ping())
+        except ConnectionClosed:
+            return False
+        return time.monotonic() - began > 1.0
 
     def resolve(self, key, value):
         future = self.pending.get(key)

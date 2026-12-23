@@ -100,3 +100,46 @@ def test_a_session_without_the_token_gets_401(monkeypatch):
 
     with socket_dir() as directory:
         asyncio.run(run(directory))
+
+
+def test_a_phone_link_that_freezes_keeps_its_session(monkeypatch):
+    """websockets gives a keepalive 20 s; a phone in a moving car froze for
+    longer, and each time its session and task were given up."""
+    import freefall.server as server
+
+    seen = {}
+
+    def listen(*args, **kwargs):
+        seen.update(kwargs)
+        raise OSError("not listening in this test")
+
+    monkeypatch.setattr(server, "listen", listen)
+    with pytest.raises(OSError):
+        asyncio.run(server.serve("127.0.0.1", 0, Config()))
+    assert seen["ping_timeout"] == server.PING_TIMEOUT_S >= 60
+
+
+def test_a_frozen_link_is_told_from_a_client_that_sends_no_frames():
+    from freefall.server.session import Session
+
+    class Ws:
+        def __init__(self, pong_after):
+            self.pong_after = pong_after
+
+        async def ping(self):
+            return asyncio.ensure_future(asyncio.sleep(self.pong_after))
+
+    async def run():
+        assert await Session(Config(), Ws(0)).link_was_frozen() is False
+        assert await Session(Config(), Ws(1.1)).link_was_frozen() is True
+        assert await Session(Config(), None).link_was_frozen() is False
+
+    asyncio.run(run())
+
+
+def test_a_phone_gets_longer_to_confirm_a_line_than_its_link_may_freeze():
+    import freefall.server as server
+    from freefall.server import dispatch
+
+    # The keepalive (sent every 20 s) ends a dead connection before this does.
+    assert dispatch.PHONE_ACK_WAIT_S > server.PING_TIMEOUT_S + 20

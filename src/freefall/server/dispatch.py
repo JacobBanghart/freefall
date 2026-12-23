@@ -279,7 +279,10 @@ class WireSink(Executor):
             # A stop or interrupt landed while the label went out: post nothing.
             return ExecResult(cmd, error=STOPPED_BEFORE_SEND)
         s.sent_cmd_id = s.cmd_id
-        reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
+        # On a phone a frozen link is no reason to give up on a line it may
+        # already have run: a dead one ends the session first (PING_TIMEOUT_S).
+        wait = PHONE_ACK_WAIT_S if getattr(s, "platform", None) == "android" else ACK_WAIT_S
+        reply = await s.request(s.cmd_id, "computer.commands", wait, cmds=[item])
         if not reply or reply.get("ok") is not True:
             return ExecResult(cmd, error=(reply or {}).get("error") or "no acknowledgement")
         if cmd.verb in MUTATING:
@@ -338,6 +341,8 @@ RECOVERY_HINTS = {
     "and ask the user to switch to Drive mode.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
+ACK_WAIT_S = 30.0  # how long the client may take to run one line and say so
+PHONE_ACK_WAIT_S = 90.0  # over a mobile link, which freezes for up to half a minute and goes on
 FRESH_FRAME_WAIT_S = 5.0  # after a stale_target, how long to wait for the screen to update
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
@@ -515,7 +520,11 @@ class SessionBrain(Brain):
             self.interrupt("command rejected")
             line = "type [redacted]" if cmd.verb in ("type", "el_type", "write") else cmd.raw
             if error == "stale_target":
-                if not await s.ring.wait_for(lambda f: f.seq > frame.seq, FRESH_FRAME_WAIT_S):
+                fresh = await s.ring.wait_for(lambda f: f.seq > frame.seq, FRESH_FRAME_WAIT_S)
+                if not fresh and await s.link_was_frozen():
+                    # No frame because nothing came through: look again now.
+                    fresh = await s.ring.wait_for(lambda f: f.seq > frame.seq, FRESH_FRAME_WAIT_S)
+                if not fresh:
                     # The client sends no frames while something outside the
                     # app it may act in is in front (a system dialog, another
                     # app): say that, not just that frames stopped.

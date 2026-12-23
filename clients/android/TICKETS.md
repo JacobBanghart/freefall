@@ -530,6 +530,18 @@ ignores the warning; the guard and the closing report are what end it.
 
 **OK needed:** no.
 
+## 21. Empty tool calls count as going in circles
+
+Seen 2026-12-23 on the emulator ("look at the display page, then the battery page"): 5 of 12
+turns were an `<invoke name="scroll">` or `<invoke>` with nothing in it, so nothing ran. The
+screen loop guard (#20) counts every turn, so it warned after three of them and ended the task
+one step before the Battery page.
+
+- Find out why the blocks are empty: does the model write none, or is the text lost on the way?
+- Don't count a turn that could not run anything as a turn spent on the same screen, but keep a
+  limit on such turns in a row.
+- Measure with the whole suite on both brains: rotate-cant must still give up within 15 turns.
+
 ## Suite results
 
 12 tasks × 2 rounds on the emulator, Sonnet 5.5 planner, each config with its own brain.

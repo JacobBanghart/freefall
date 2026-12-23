@@ -23,7 +23,7 @@ from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgra
 
 from .access import authorized
 from .dispatch import DryRunOnly, MissingKey
-from .session import Session
+from .session import Session, log
 
 
 def socket_path(port):
@@ -90,8 +90,8 @@ class Hub:
                     )
         except (ValueError, TypeError, KeyError, IndexError, RecursionError, TimeoutError):
             await ws.close(1008, "invalid session.create or missing consent")
-        except ConnectionClosed:
-            pass
+        except ConnectionClosed as exc:
+            log(f"session {s.id} lost: {exc}")
         finally:
             self.sessions.discard(s)
             await s.close()
@@ -182,6 +182,13 @@ def ws_logger() -> logging.Logger:
     return log
 
 
+# How long a client may leave a keepalive unanswered before its session, and
+# the task it runs, is given up. websockets' own 20 s ended sessions of a phone
+# in a moving car, whose link froze for up to 20 s and then went on: over
+# Tailscale the address stays the same, so the connection survives that.
+PING_TIMEOUT_S = 60
+
+
 async def serve(host, port, cfg, token=None):
     """`token`: every handshake must carry it (server/access.py); None, as
     on loopback by default: no check."""
@@ -198,6 +205,7 @@ async def serve(host, port, cfg, token=None):
         host,
         port,
         max_size=8 << 20,
+        ping_timeout=PING_TIMEOUT_S,
         origins=[None],
         logger=ws_logger(),
         process_request=check_token,

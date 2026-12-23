@@ -156,13 +156,14 @@ TOOLS = [
 # Offered only when the brain has report_cmd (reports.py).
 REPORT_TOOL = ToolSpec(
     "report",
-    "Send a problem report to the people who fix Freefall: what went wrong, in the user's words. Use it when the "
+    "Send a problem report to the user's own report inbox: what went wrong, in the user's words. Use it when the "
     "user asks you to report something, or says Freefall did the wrong thing or got stuck.",
     {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
 )
 REPORT_LINE = (
     "\n- If the user asks you to report a problem, or says Freefall did the wrong thing or got stuck, call report "
-    "with what went wrong in their words, then say it was reported."
+    "with what went wrong in their words, then say it went to the place they set up for reports, such as their own T3 "
+    "thread. It goes only there, never to Freefall's developers or anyone else."
 )
 
 # Offered only when per-app notes are on (app_notes.py): the user's own

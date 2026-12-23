@@ -53,9 +53,9 @@ pub struct Settings {
     /// The Gemini API key Live calls Gemini Live with when the brain is on
     /// the phone (freefall.json `gemini_key`). Never shown or logged.
     pub gemini_key: Option<String>,
-    /// Bring the bound app forward when the session starts. Off when Live
-    /// starts first: the microphone must start while Freefall is on screen
-    /// (Android refuses it from the background), then `Cmd::OpenApp`.
+    /// Bring the bound app forward when the session starts. Off for Live: the
+    /// microphone must start while Freefall is on screen (Android refuses it
+    /// from the background), and the user stays there until a task starts.
     pub open_app: bool,
     /// Emulator test suites only (freefall.json "auto_answer"): answer every
     /// Approve/Deny at once instead of waiting for a tap. Yes approves all;
@@ -91,8 +91,6 @@ pub enum Cmd {
     LiveStop,
     /// PCM16 24 kHz mono.
     Audio(Vec<i16>),
-    /// Bring the bound app (with the whole phone: the last app used) to the front.
-    OpenApp,
     /// The user's Stop: Esc twice on a phone. The session then ends.
     Stop,
     /// Forget the phone's memory, and the brain's follow-up context.
@@ -458,7 +456,6 @@ fn session<T: Transport>(
                     }
                 }
                 Ok(Cmd::Audio(pcm)) => c.send_audio(&pcm)?,
-                Ok(Cmd::OpenApp) => bring_forward(ui, &shared),
                 Ok(Cmd::Stop) => {
                     c.user_stop()?; // denies an open confirmation too
                     if let Some(p) = &player {

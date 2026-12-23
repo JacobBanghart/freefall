@@ -11,6 +11,7 @@ use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
+use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::{Message, WebSocket};
 
 use crate::protocol::SESSION_PATH;
@@ -133,6 +134,13 @@ impl Transport for WsTransport {
             return match self.ws.read() {
                 Ok(Message::Text(t)) => Ok(Some(Incoming::Text(t.as_str().to_string()))),
                 Ok(Message::Binary(b)) => Ok(Some(Incoming::Binary(b.to_vec()))),
+                // Why it closed goes in the log: "brain closed the session"
+                // alone hid a keepalive the brain gave up on.
+                Ok(Message::Close(Some(f))) if f.code != CloseCode::Normal => Err(format!(
+                    "brain closed the session ({} {})",
+                    u16::from(f.code),
+                    f.reason.as_str()
+                )),
                 Ok(Message::Close(_)) => Ok(Some(Incoming::Closed)),
                 Ok(_) => continue, // ping/pong: tungstenite answers on the next write
                 Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {

@@ -108,7 +108,8 @@ While Freefall is at work (Live listening, or a task running), the screen's edge
 (ferrotwin's `edge_glow`): it takes no touches and is never in a frame or an element table.
 
 Start Live turns on the mic while Freefall is in front, because Android silences a mic started from
-the background. It then brings the bound app forward. What Live hears and says shows in its
+the background. You stay in Freefall until a
+task starts, which brings the app it works in forward. What Live hears and says shows in its
 notification, which also has Stop. Stop ends the session. The app logs to `files/freefall.log`
 (`adb shell run-as dev.freefall.android cat files/freefall.log`). Reconnects append to it; each
 Connect keeps the five logs before it as `freefall.log.1` (newest) to `freefall.log.5`.

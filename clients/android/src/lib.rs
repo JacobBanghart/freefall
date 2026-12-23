@@ -28,6 +28,7 @@ pub mod backends;
 pub mod claude;
 pub mod gemini;
 pub mod memory;
+pub mod update;
 pub mod voice;
 
 use agent::{Cmd, Settings, Update};
@@ -317,25 +318,7 @@ ferrotwin::screen! {
 
     impl Home {
         fn load(&mut self) {
-            // freefall.json, once: the screen's state starts when it first shows.
-            if !self.configured {
-                self.configured = true;
-                if let Some(cfg) = read_config() {
-                    self.apply_config(&cfg);
-                }
-                // A question left open before a restart or an update comes back.
-                let mem = memory::Memory::load(&memory::Memory::file());
-                if !mem.question.is_empty() {
-                    self.question = mem.question;
-                    self.has_question = true;
-                }
-            }
-            if self.brain.is_empty() {
-                self.brain = DEFAULT_BRAIN_URL.into();
-            }
-            if self.app_package.is_empty() {
-                self.app_package = "com.android.settings".into();
-            }
+            self.configure();
             self.refresh_status(ferrotwin_accessibility::enabled());
             self.refresh_permissions();
         }
@@ -361,11 +344,12 @@ ferrotwin::screen! {
         /// Connecting stays on Freefall: the app it works in comes forward
         /// when a task starts (task.updated active), not before.
         fn connect(&mut self) {
-            self.open_session(false);
+            self.open_session(false, None);
         }
 
         /// `open_app`: the bound app comes forward at once.
-        fn open_session(&mut self, open_app: bool) {
+        /// `after_update`: an update cut a session off, with Live on or off.
+        fn open_session(&mut self, open_app: bool, after_update: Option<bool>) {
             if self.running {
                 return;
             }
@@ -398,6 +382,7 @@ ferrotwin::screen! {
                 anthropic_key: (!self.anthropic_key.is_empty()).then(|| self.anthropic_key.clone()),
                 gemini_key: (!self.gemini_key.is_empty()).then(|| self.gemini_key.clone()),
                 open_app,
+                after_update,
                 auto_answer: match self.auto_answer.as_str() {
                     "yes" => Some(true),
                     "no" => Some(false),
@@ -417,7 +402,7 @@ ferrotwin::screen! {
             }
             // Not connected yet: Send connects first, as Live does.
             if !self.running {
-                self.open_session(false);
+                self.open_session(false, None);
                 if !self.running {
                     return;
                 }
@@ -434,7 +419,7 @@ ferrotwin::screen! {
         fn toggle_live(&mut self) {
             if !self.running {
                 // One tap: connect, then Live.
-                self.open_session(false);
+                self.open_session(false, None);
                 if !self.running {
                     return;
                 }
@@ -596,6 +581,29 @@ ferrotwin::screen! {
 }
 
 impl Home {
+    /// freefall.json, once: when the screen first shows, or before it when an
+    /// update is picked up with no screen.
+    fn configure(&mut self) {
+        if !self.configured {
+            self.configured = true;
+            if let Some(cfg) = read_config() {
+                self.apply_config(&cfg);
+            }
+            // A question left open before a restart or an update comes back.
+            let mem = memory::Memory::load(&memory::Memory::file());
+            if !mem.question.is_empty() {
+                self.question = mem.question;
+                self.has_question = true;
+            }
+        }
+        if self.brain.is_empty() {
+            self.brain = DEFAULT_BRAIN_URL.into();
+        }
+        if self.app_package.is_empty() {
+            self.app_package = "com.android.settings".into();
+        }
+    }
+
     fn refresh_permissions(&mut self) {
         self.mic_ok = ferrotwin_microphone::permission() == MicPermission::Granted;
         self.notices_ok = ferrotwin_microphone::notices_allowed();
@@ -610,11 +618,30 @@ impl Home {
                 "Accessibility is off".into()
             };
         }
+        // An update ended the app in the middle of a session: it goes on, with
+        // no screen needed.
+        if up && !self.running {
+            if let Some(live) = update::cut_off() {
+                self.configure();
+                self.autostart_request.clear();
+                self.autostart_live = false;
+                log::info!("freefall: updated in a session (live {live}): connecting again");
+                self.open_session(false, Some(live));
+                if live && self.running {
+                    self.live = true;
+                    let cmds = SESSION.lock().unwrap().as_ref().map(|s| s.cmds.clone());
+                    if let Some(cmds) = cmds {
+                        ferrotwin_microphone::start_foreground(live_notice_text("Listening. Say what you need."));
+                        start_mic(cmds);
+                    }
+                }
+            }
+        }
         // An autostart from freefall.json waits for the service.
         if up && !self.running && (!self.autostart_request.is_empty() || self.autostart_live) {
             let request = std::mem::take(&mut self.autostart_request);
             let live = std::mem::take(&mut self.autostart_live);
-            self.open_session(!live);
+            self.open_session(!live, None);
             if !request.is_empty() {
                 std::thread::spawn(move || {
                     // After session.created and the app's launch.

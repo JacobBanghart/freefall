@@ -114,6 +114,11 @@ notification, which also has Stop. Stop ends the session. The app logs to `files
 (`adb shell run-as dev.freefall.android cat files/freefall.log`). Reconnects append to it; each
 Connect keeps the five logs before it as `freefall.log.1` (newest) to `freefall.log.5`.
 
+To update a phone in use, run `scripts/device-update SERIAL`. Android ends the app to swap it and
+starts it again for the accessibility service; the updated app then connects again by itself, with
+Live as it was, and nothing opens on screen (`src/update.rs`). It refuses while a task runs. A
+session you stopped stays stopped.
+
 To have one model decide and another talk, set `provider` to the planner (for example
 `anthropic:claude-sonnet-5-5`) and `live_delegate = true`. The Live model then only listens and
 speaks: it hands every screen question and task to the planner and reads back its answer.

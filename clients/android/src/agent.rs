@@ -20,6 +20,7 @@ use crate::gemini::Gemini;
 use freefall_phone_brain::live::LiveConnect;
 use std::sync::Arc;
 use crate::memory::Memory;
+use crate::update;
 use crate::voice::{self, Player};
 
 /// This app, as ferrotwin.toml names it.
@@ -57,6 +58,9 @@ pub struct Settings {
     /// microphone must start while Freefall is on screen (Android refuses it
     /// from the background), and the user stays there until a task starts.
     pub open_app: bool,
+    /// An app update cut off the session before this one: Live was on (true)
+    /// or off. It keeps trying to connect, as after a lost connection.
+    pub after_update: Option<bool>,
     /// Emulator test suites only (freefall.json "auto_answer"): answer every
     /// Approve/Deny at once instead of waiting for a tap. Yes approves all;
     /// no denies the model's questions and approves the gate's line checks.
@@ -78,6 +82,7 @@ impl std::fmt::Debug for Settings {
             .field("anthropic_key", &hidden(&self.anthropic_key))
             .field("gemini_key", &hidden(&self.gemini_key))
             .field("open_app", &self.open_app)
+            .field("after_update", &self.after_update)
             .field("auto_answer", &self.auto_answer)
             .finish()
     }
@@ -124,7 +129,11 @@ pub fn spawn(settings: Settings, ui: impl Fn(Update) + Send + 'static) -> Handle
     let (confirms, confirm_rx) = mpsc::channel();
     thread::spawn(move || {
         start_log_file();
+        if settings.after_update.is_some() {
+            say(&ui, "the app was updated: connecting again".into());
+        }
         let reason = keep_connected(&settings, &cmd_rx, &confirm_rx, &ui);
+        update::clear();
         log::info!("freefall: {reason}");
         log_to_file(&reason);
         ui(Update::Live(false));
@@ -141,11 +150,17 @@ const RECONNECT_WAITS: [u64; 5] = [1, 2, 5, 10, 30];
 /// settings; memory goes again on connect. A first connect that fails ends,
 /// so a wrong address is said at once. Returns why it ended.
 fn keep_connected(s: &Settings, cmds: &Receiver<Cmd>, confirms: &Receiver<bool>, ui: &impl Fn(Update)) -> String {
-    let mut ever_connected = false;
+    let mut ever_connected = s.after_update.is_some();
     let mut tries = 0usize;
     let mut text: Option<String> = None;
-    let mut carry = Carry::default();
+    let mut carry = Carry {
+        live: s.after_update == Some(true),
+        ..Carry::default()
+    };
     loop {
+        if ever_connected {
+            update::note(carry.live);
+        }
         let mut connected = false;
         let result = run(s, cmds, confirms, ui, &mut connected, text.take(), &mut carry);
         ever_connected |= connected;
@@ -404,7 +419,12 @@ fn session<T: Transport>(
     // The app in front, as last told to the brain (its notes for that app).
     let mut front: Option<String> = None;
     let mut front_tick = Instant::now() - Duration::from_secs(5);
+    let mut note_tick = Instant::now() - update::EVERY;
     loop {
+        if note_tick.elapsed() >= update::EVERY {
+            note_tick = Instant::now();
+            update::note(carry.live);
+        }
         if front_tick.elapsed() >= Duration::from_secs(1) {
             front_tick = Instant::now();
             let now = shared.front_label();

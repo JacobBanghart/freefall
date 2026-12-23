@@ -87,6 +87,12 @@ use crate::agent::APP_ID;
 pub const MAX_LONG_EDGE: u32 = 1280;
 const JPEG_QUALITY: u8 = 80;
 const SHOT_TIMEOUT: Duration = Duration::from_secs(3);
+/// The first wait. Android 14+ holds its screenshot listener only weakly: a
+/// garbage collection during the shot loses the answer for good (logcat:
+/// "ScreenCaptureListenerWrapper consumer not alive"), and the whole session
+/// loop, voice included, stood still for `SHOT_TIMEOUT`. Most often in an app
+/// an update started again with no screen. A shot takes well under this.
+const SHOT_FIRST_WAIT: Duration = Duration::from_millis(700);
 /// A long press (`click X Y right`) holds this long; a tap is ferrotwin's.
 pub const LONG_PRESS_MS: u32 = 700;
 const SWIPE_MS: u32 = 300;
@@ -362,13 +368,22 @@ impl Capture for AndroidCapture {
             .into_iter()
             .next()
             .ok_or("no window of the target app")?;
-        let shot = a11y::screenshot(
-            window.id,
-            MAX_LONG_EDGE,
-            a11y::A11yImageFormat::Jpeg { quality: JPEG_QUALITY },
-            SHOT_TIMEOUT,
-        )
-        .map_err(|e| format!("screenshot: {e}"))?;
+        let take = |wait| {
+            a11y::screenshot(
+                window.id,
+                MAX_LONG_EDGE,
+                a11y::A11yImageFormat::Jpeg { quality: JPEG_QUALITY },
+                wait,
+            )
+            .map_err(|e| format!("screenshot: {e}"))
+        };
+        let shot = match take(SHOT_FIRST_WAIT) {
+            Err(e) if e.contains("in time") => {
+                log::info!("freefall: screenshot lost, taking it again");
+                take(SHOT_TIMEOUT)?
+            }
+            r => r?,
+        };
         // The plan's region is the window plus the core's crop padding,
         // clipped to the screen; the shot is the window alone. Keep frame
         // pixels and screen points in step with the region the core maps.

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Update Freefall on a phone in use, without the user noticing:
+#
+#   scripts/device-update SERIAL
+#
+# Android ends the app to swap it; the updated app connects again by itself,
+# Live included (src/update.rs). Nothing opens and what is in front stays.
+# Refuses while a task runs (it would be cut off) and exits 3. Then says
+# whether the session came back. For a first install, use scripts/device-run.
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+serial="${1:?serial, e.g. 100.64.0.6:5555}"
+pkg=dev.freefall.android
+service="$pkg/dev.ferrotwin.accessibility.TwinAccessibilityService"
+apk="$here/target/ferrotwin/freefall-android/android/app/build/outputs/apk/debug/app-debug.apk"
+adb=(timeout 180 adb -s "$serial")
+app() { "${adb[@]}" shell "run-as $pkg sh -c '$1'" | tr -d '\r'; }
+log() { app "cat files/freefall.log 2>/dev/null || true"; }
+
+[[ -f $apk ]] || { echo "no debug APK: ferrotwin build android --abis arm64-v8a" >&2; exit 1; }
+# The APK goes over first (a slow link takes a minute), so the check for a
+# running task is right before the swap.
+"${adb[@]}" push "$apk" /data/local/tmp/freefall.apk >/dev/null
+trap '"${adb[@]}" shell rm -f /data/local/tmp/freefall.apk || true' EXIT
+
+lines="$(log)"
+# The last word on any task since the last connection.
+last="$(grep -E ' (session s_|task [0-9]+ )' <<<"$lines" | tail -1 || true)"
+if [[ $last =~ \ task\ [0-9]+\ (active|queued|waiting) ]]; then
+  echo "a task is running, not installed: ${last#* }" >&2
+  exit 3
+fi
+up=no
+ended="$(tail -1 <<<"$lines")"
+[[ -n $lines && $ended != *"Session ended"* && $ended != *"session ended"* ]] && up=yes
+[[ -n "$("${adb[@]}" shell pidof "$pkg" || true)" ]] || up=no
+# A version from before update.rs leaves no note: leave it for that one.
+if [[ $up == yes ]]; then
+  live="$("${adb[@]}" shell dumpsys activity services "$pkg" | grep -q MicrophoneService && echo true || echo false)"
+  app "test -f files/session-up.json || echo \"{\\\"install\\\":\\\"before\\\",\\\"live\\\":$live}\" > files/session-up.json"
+fi
+
+"${adb[@]}" shell pm install -r -g /data/local/tmp/freefall.apk >/dev/null
+sleep 3
+"${adb[@]}" shell settings get secure enabled_accessibility_services | grep -q "$service" \
+  || echo "warning: the update turned Freefall's accessibility service off" >&2
+if [[ $up == no ]]; then
+  echo "updated; no session was up"
+  exit 0
+fi
+for _ in $(seq 1 30); do
+  lines="$(log)"
+  if grep -q "the app was updated" <<<"$lines" && grep -q " session s_" <<<"$lines"; then
+    echo "updated; the session is back (Live before: $live)"
+    exit 0
+  fi
+  sleep 2
+done
+echo "updated, but the session is not back: open Freefall and tap Connect" >&2
+exit 4

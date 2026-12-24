@@ -8,13 +8,12 @@ from ._http import sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 API_VERSION = "2023-06-01"
-# Sonnet 5.5 sometimes writes tool calls as text (`<invoke name="press">`)
-# in place of command lines (clients/android/TICKETS.md #19). The reply stops
-# at the end of the first one: the line parser reads the block as one command
-# line (`press #8`), and the planner loop says commands are plain lines only
-# when it could not. Stopping at `<invoke` lost the command: on one blank
-# page the model wrote the same block ten turns running.
-STOP_SEQUENCES = ["</invoke>"]
+# No stop sequences. Sonnet 5.5 sometimes writes tool calls as text
+# (`<invoke name="press">`) in place of command lines, and the reply used to
+# stop at `</invoke>`. But the block is often empty with the command on the
+# line after it, so the stop cut off the command: 13 of 25 replayed turns
+# with the stop, none of 25 without (clients/android/TICKETS.md #19, #21). The line
+# parser says when the reply is over instead (LineParser.over).
 
 
 def build_payload(
@@ -39,7 +38,6 @@ def build_payload(
         "max_tokens": max_tokens,
         "messages": convo,
         "stream": True,
-        "stop_sequences": STOP_SEQUENCES,
     }
     if system:
         # The system prompt is the same for every step of every task: cache it

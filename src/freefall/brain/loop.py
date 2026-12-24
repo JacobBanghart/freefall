@@ -80,6 +80,17 @@ CYCLE_MAX_WARNINGS = 3
 SCREEN_LOOP_TURNS = 6
 SCREEN_LOOP_SCREENS = 2
 SCREEN_LOOP_MORE = 4
+# A turn with no command that could run (prose, an empty tool call) says
+# nothing about the screen, so the guards above skip it. This many in a row
+# end the task as stuck (clients/android/TICKETS.md #21).
+MAX_EMPTY_TURNS = 5
+# After a text tool call has given its command, the rest of the reply (often
+# the same command again) is only read for its token counts, this long.
+REPLY_TAIL_S = 1.5
+# A phone sends no frames while it has nothing to do. A task that starts on a
+# frame older than STALE_START_S waits for one from after its start.
+STALE_START_S = 2.0
+FRESH_START_WAIT_S = 5.0
 # Done claims the report check (done_decider) may send back in one task; the
 # next ends it as unverified with the claim: a multi-step report looped 60 turns.
 MAX_DONE_DOUBTS = 2
@@ -458,6 +469,9 @@ class Brain:
         self._cycle_warnings = 0
         # The screen each acting turn acted on (its element table without
         # positions), for the screen loop guard.
+        self._empty_turn = False  # the last turn had no command that could run
+        self._empty_streak = 0
+        self._questions: set[str] = set()  # what this task asked the user so far
         self._screen_history: list[tuple[frozenset[str], dict[str, str]]] = []
         self._screen_warned_at: int | None = None
         self._done_doubted = 0  # done claims the report check sent back this task
@@ -1011,6 +1025,13 @@ class Brain:
         without one) counts as no."""
         text = cmd.args["text"]
         self._ask_turn = True
+        if text not in self._questions:
+            # The next step of the task, often on the same screen: the screen
+            # loop guard starts over. "Ask me before each change" was warned
+            # half way for its questions, then ended as stuck (TICKETS.md #21).
+            self._questions.add(text)
+            self._screen_history = []
+            self._screen_warned_at = None
         self.print(f'ask: "{text}"')
         confirm = self.gate.confirm
         yes = False
@@ -1583,9 +1604,15 @@ class Brain:
                     done_queued = True
 
         guard = StreamGuard()
+        over_at: float | None = None
         try:
             async for raw_chunk in stream:
                 now = self.clock.now()
+                if parser.over:
+                    over_at = now if over_at is None else over_at
+                    if now - over_at > REPLY_TAIL_S:
+                        stopped = True
+                        break
                 if self.killswitch.stopped or self.interrupted.is_set():
                     stopped = True
                     break
@@ -1676,11 +1703,13 @@ class Brain:
                 self.usage[key] += getattr(pt, attr, None) or 0
             if getattr(pt, "stop_reason", None) == "max_tokens":
                 self.usage["cut_off"] += 1  # the reply hit the token cap: commands may be missing
-        pseudo = pt is not None and getattr(pt, "stop_reason", None) == "stop_sequence"
+        pseudo = parser.invokes > 0
         if pseudo:
-            # It wrote a tool call as text (TICKETS.md #19): the provider
-            # stopped the reply at its end and the parser read it as a line.
+            # It wrote a tool call as text (TICKETS.md #19, #21): the parser
+            # read it, or the plain line after it, as the command.
             self.usage["pseudo_tool"] += 1
+        interrupted = self.killswitch.stopped or self.interrupted.is_set()
+        self._empty_turn = n_cmds == 0 and not interrupted  # cut short is not empty
         if pseudo and n_cmds == 0:
             verb = parser.unread_invoke
             example = {"press": "press #4", "click": "click 288 900", "scroll": "scroll 288 900 0 600"}.get(
@@ -1723,6 +1752,14 @@ class Brain:
         the same scroll down a page, that keeps changing the screen is making
         progress, not stuck."""
         acts = self._turn_actions
+        if self._empty_turn:
+            self._empty_streak += 1
+            if self._empty_streak >= MAX_EMPTY_TURNS:
+                result.status = "stuck"
+                result.error = f"the model's last {MAX_EMPTY_TURNS} replies had no command that could run"
+                return True
+            return False
+        self._empty_streak = 0
         if self.table:
             # Every turn counts for the screen loop guard: a wait on a page
             # that never changes is no progress either.
@@ -2135,6 +2172,10 @@ class Brain:
             if android:
                 return RunResult("error", error="no frames: no app Freefall may use is in front on the phone")
             return RunResult("error", error="no frames captured (Screen Recording permission?)")
+        if android and start - (self.ring.newest() or first).t > STALE_START_S:
+            # The phone was idle: that frame is from whenever it last worked.
+            # The newest one still serves when no other comes.
+            await self.ring.wait_for(lambda f: f.t >= start, FRESH_START_WAIT_S)
         utterance = self.transcript[-1] if self.transcript else task
         await self.ground_target(utterance, self.ring.newest() or first)
         result = RunResult("max_turns")

@@ -302,3 +302,86 @@ def test_turning_switches_on_one_page_is_progress():
         brain.table, brain._turn_actions, brain._repeat_blocked = _Table(*rows), [f"press #{i + 1}"], []
         assert not brain._after_repeat(None, result), i
     assert not any("stayed on the same" in f for f in brain.feedback)
+
+
+def test_the_command_after_an_empty_text_tool_call_runs():
+    """An empty block, then the command on a plain line: the reply used to
+    stop at `</invoke>`, before the command (clients/android/TICKETS.md #21)."""
+    brain, provider, backend, _ = _live(
+        ['I\'ll tap it.\n\n<invoke name="click">\n</invoke>\n\nclick 1 1\n', 'done "finished"\n'], max_turns=3
+    )
+    _screen_moves_after_each_action(brain)
+    asyncio.run(brain.run("finish"))
+    assert _clicks(backend) == 1 and brain.usage["pseudo_tool"] == 1
+    assert "no tools here" not in provider.calls[1]["messages"][1].content
+
+
+def test_turns_without_a_command_do_not_count_as_the_same_screen():
+    from freefall.brain.loop import MAX_EMPTY_TURNS, RunResult
+
+    brain, _, _, _ = _live(['done "x"\n'])
+    page = _Table('#1 button "Navigate up" @39,112')
+    result = RunResult("max_turns")
+
+    def turn(empty):
+        brain.table, brain._turn_actions, brain._repeat_blocked = page, [] if empty else ["wait 500"], []
+        brain._empty_turn = empty
+        return brain._after_repeat(None, result)
+
+    for empty in (True, True, True, True, False, True, True, True, True):
+        assert not turn(empty)
+    assert not any("stayed on the same" in f for f in brain.feedback)
+    assert MAX_EMPTY_TURNS == 5 and turn(True)
+    assert result.status == "stuck" and "no command that could run" in result.error
+
+
+def test_replies_with_no_commands_end_the_task():
+    brain, provider, _, _ = _live(["Let me look at this screen.\n"], max_turns=60)
+    result = asyncio.run(brain.run("open settings"))
+    assert result.status == "stuck" and result.turns == 5 and _planner_calls(provider) == 5
+
+
+@pytest.mark.parametrize("age, waits", [(60.0, True), (0.5, False)])
+def test_a_task_on_an_idle_phone_waits_for_a_new_frame(age, waits):
+    """The phone sends no frames while it has nothing to do: the first turn
+    must not be planned on the screen from before."""
+    from dataclasses import replace
+
+    brain, _, _, _ = _live(['done "x"\n'])
+    brain.cfg = replace(brain.cfg, platform="android")
+    asked = []
+    wait_for = brain.ring.wait_for
+
+    async def watched(predicate, timeout, poll=None):
+        asked.append(timeout)
+        return await wait_for(predicate, 0, poll)
+
+    brain.ring.wait_for = watched
+    old = brain.ring.newest()
+    now = brain.clock.now()
+    brain.ring.push(Frame(old.jpeg, old.width, old.height, now - age))
+    asyncio.run(brain.run("look"))
+    assert (5.0 in asked) == waits
+
+
+@pytest.mark.parametrize("same, stuck_at", [(True, 10), (False, None)])
+def test_a_new_question_starts_the_screen_loop_guard_over(same, stuck_at):
+    """ "Ask me before each change": each question is the next step, on the same page."""
+    from freefall.brain.loop import RunResult
+    from freefall.commands import parse_line
+    from freefall.clock import ActionTiming
+
+    brain, _, _, _ = _live(['done "x"\n'])
+    result = RunResult("max_turns")
+    stuck = None
+    for i in range(20):
+        acts = [f"click 1 {i}"]
+        if i % 5 == 0:
+            acts = []
+            cmd = parse_line('ask "Go on?"' if same else f'ask "Change setting {i}?"')
+            asyncio.run(brain._ask_user(cmd, ActionTiming(turn=i, index=1, command=cmd.raw)))
+        brain.table, brain._turn_actions, brain._repeat_blocked = _Table('#1 button "Page" @1,1'), acts, []
+        if brain._after_repeat(None, result):
+            stuck = i + 1
+            break
+    assert stuck == stuck_at

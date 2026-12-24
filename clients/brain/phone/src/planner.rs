@@ -52,6 +52,12 @@ const CYCLE_MAX_WARNINGS: u32 = 3;
 const SCREEN_LOOP_TURNS: usize = 6;
 const SCREEN_LOOP_SCREENS: usize = 2;
 const SCREEN_LOOP_MORE: usize = 4;
+/// Turns in a row with no command that could run before the task ends as
+/// stuck; the guards above skip such turns (MAX_EMPTY_TURNS in loop.py).
+const MAX_EMPTY_TURNS: u32 = 5;
+/// After a text tool call has given its command, the rest of the reply is
+/// only read for its token counts, this long (REPLY_TAIL_S in loop.py).
+const REPLY_TAIL: Duration = Duration::from_millis(1500);
 /// Refusals in a row the planner may work around before the task stops.
 const MAX_RECOVERIES: u32 = 2;
 /// Done claims the done check may send back in one task; the next one ends the
@@ -300,6 +306,11 @@ pub struct Task<'a, T: Transport, L: Llm> {
     usage: Usage,
     cut_off: u64,
     pseudo_tool: u64,
+    /// The last turn had no command that could run, and how many in a row.
+    empty_turn: bool,
+    empty_streak: u32,
+    /// What this task asked the user so far.
+    questions: BTreeSet<String>,
     prompt_id: &'static str,
 }
 
@@ -341,6 +352,9 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             usage: Usage::default(),
             cut_off: 0,
             pseudo_tool: 0,
+            empty_turn: false,
+            empty_streak: 0,
+            questions: BTreeSet::new(),
             prompt_id: "",
         }
     }
@@ -375,8 +389,11 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
         let mut o = Outcome::new("max_turns");
         // The client brings the app at work forward when the task starts: a
         // frame from after that, if one comes soon, else the newest.
-        let fresh = Instant::now() + Duration::from_millis(1500);
+        // An idle phone sends none, so the newest can be long out of date
+        // (STALE_START_S and FRESH_START_WAIT_S in loop.py).
         let start_t = self.w.now();
+        let idle = self.w.frame.as_ref().is_some_and(|f| start_t - f.t > 2.0);
+        let fresh = Instant::now() + Duration::from_millis(if idle { 5000 } else { 1500 });
         self.w
             .wait_until(fresh, |w| w.frame.as_ref().is_some_and(|f| f.t >= start_t) || w.stopped);
         if self.w.frame.is_none() {
@@ -556,7 +573,9 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             }),
             max_tokens: self.cfg.max_tokens,
             effort: self.cfg.effort.clone(),
-            stop_sequences: vec!["</invoke>".into()],
+            // No stop at </invoke>: it cut off the command written after an
+            // empty block (TICKETS.md #21). The parser says when it is over.
+            stop_sequences: Vec::new(),
         };
         let mut parser = LineParser::new(
             Some(frame.width),
@@ -573,12 +592,14 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
         let llm = self.llm;
         let asked = Instant::now();
         let mut ttft_ms: Option<f64> = None;
+        let mut over_at: Option<Instant> = None;
         let reply = llm.stream(req, &mut |piece| {
             if ttft_ms.is_none() && !piece.is_empty() {
                 ttft_ms = Some((asked.elapsed().as_secs_f64() * 1e4).round() / 10.0);
             }
             let parsed = parser.feed(piece);
-            self.run_lines(parsed, &mut n_cmds, &mut flow, &frame, table.as_ref())
+            let more = self.run_lines(parsed, &mut n_cmds, &mut flow, &frame, table.as_ref());
+            more && !(parser.over && over_at.get_or_insert_with(Instant::now).elapsed() > REPLY_TAIL)
         });
         let reply = match reply {
             Ok(r) => r,
@@ -609,35 +630,34 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                    "cache_read_tokens": u.cache_read, "cache_write_tokens": u.cache_write,
                    "stop_reason": reply.stop_reason}),
         );
-        match reply.stop_reason.as_deref() {
-            Some("max_tokens") => self.cut_off += 1,
-            Some("stop_sequence") => {
-                // It wrote a tool call as text (TICKETS.md #19): the reply
-                // stopped at its end and the parser read it as a line.
-                self.pseudo_tool += 1;
-                if n_cmds == 0 {
-                    let verb = parser.unread_invoke.clone();
-                    let example = match verb.as_str() {
-                        "press" => "press #4",
-                        "click" => "click 288 900",
-                        "scroll" => "scroll 288 900 0 600",
-                        _ => "press #4 or scroll 288 900 0 600",
-                    };
-                    let head = if verb.is_empty() {
-                        "Your last reply had an <invoke> block I could not read as a command. ".to_string()
-                    } else {
-                        format!(
-                            "Your last reply had an <invoke name=\"{verb}\"> block with nothing to {verb}, so nothing ran. "
-                        )
-                    };
-                    self.feedback.push(format!(
-                        "{head}You have no tools here: write each command as a plain line with its target, for example {example}."
-                    ));
-                }
-            }
-            _ => {}
+        if reply.stop_reason.as_deref() == Some("max_tokens") {
+            self.cut_off += 1;
         }
-        if n_cmds == 0 && reply.stop_reason.as_deref() != Some("stop_sequence") {
+        self.empty_turn = n_cmds == 0 && !self.w.stopped;
+        if parser.invokes > 0 {
+            // It wrote a tool call as text (TICKETS.md #19, #21): the parser
+            // read it, or the plain line after it, as the command.
+            self.pseudo_tool += 1;
+            if n_cmds == 0 {
+                let verb = parser.unread_invoke.clone();
+                let example = match verb.as_str() {
+                    "press" => "press #4",
+                    "click" => "click 288 900",
+                    "scroll" => "scroll 288 900 0 600",
+                    _ => "press #4 or scroll 288 900 0 600",
+                };
+                let head = if verb.is_empty() {
+                    "Your last reply had an <invoke> block I could not read as a command. ".to_string()
+                } else {
+                    format!(
+                        "Your last reply had an <invoke name=\"{verb}\"> block with nothing to {verb}, so nothing ran. "
+                    )
+                };
+                self.feedback.push(format!(
+                    "{head}You have no tools here: write each command as a plain line with its target, for example {example}."
+                ));
+            }
+        } else if n_cmds == 0 {
             self.feedback
                 .push("Your last reply had no valid command lines. Reply with commands only.".into());
         }
@@ -737,6 +757,12 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
     fn ask(&mut self, cmd: &Command) {
         self.ask_turn = true;
         let text = Self::arg(cmd, "text");
+        if self.questions.insert(text.clone()) {
+            // The next step of the task, often on the same screen: the
+            // screen loop guard starts over (_ask_user in loop.py).
+            self.screens.clear();
+            self.screen_warned_at = None;
+        }
         let t0 = Instant::now();
         let yes = self.w.confirm(&text, self.cfg.confirm_countdown_s);
         self.ask_wait += t0.elapsed();
@@ -955,6 +981,19 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
     /// True when the run is stuck.
     fn after_repeat(&mut self, changes0: u64, o: &mut Outcome) -> bool {
         let acts = self.turn_actions.clone();
+        if self.empty_turn {
+            self.turn_screen = None;
+            self.empty_streak += 1;
+            if self.empty_streak >= MAX_EMPTY_TURNS {
+                o.status = "stuck".into();
+                o.error = Some(format!(
+                    "the model's last {MAX_EMPTY_TURNS} replies had no command that could run"
+                ));
+                return true;
+            }
+            return false;
+        }
+        self.empty_streak = 0;
         if let Some(key) = self.turn_screen.take() {
             // Every turn counts for the screen loop guard: a wait on a page
             // that never changes is no progress either.

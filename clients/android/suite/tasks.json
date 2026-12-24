@@ -1,5 +1,5 @@
 {
-  "about": "Freefall's Android tuning suite (TICKETS.md #14). Each task resets the emulator with `setup` (adb shell commands), sends `request`, and passes only when every `check` (adb shell command, output matched against a regex) holds and, if given, the run's summary matches `summary` and its status matches `status`. `reach` is a package (one app) or \"phone\". `auto_answer` answers every Approve/Deny: yes or no. `max_turns` fails a run that took more steps than that.",
+  "about": "Freefall's Android tuning suite (TICKETS.md #14). Each task resets the emulator with `setup` (adb shell commands), sends `request`, and passes only when every `check` (adb shell command, output matched against a regex) holds and, if given, the run's summary matches `summary` and its status matches `status`. `reach` is a package (one app) or \"phone\". `auto_answer` answers every Approve/Deny: yes or no. `request_after_s` sends the request that long after the app starts, and `idle` runs commands about 8 s before it, once the app must have stopped sending the screen. `max_turns` fails a run that took more steps than that.",
   "tasks": [
     {
       "id": "dark-on",
@@ -167,6 +167,19 @@
       "setup": [],
       "checks": [],
       "summary": "(?i)example domain"
+    },
+    {
+      "id": "after-idle",
+      "request": "Which Settings page is on the screen right now? Tell me its title and don't open anything.",
+      "reach": "com.android.settings",
+      "request_after_s": 40,
+      "setup": [],
+      "idle": [
+        "am start -a android.settings.DATE_SETTINGS"
+      ],
+      "checks": [],
+      "summary": "(?i)date (&|and) time",
+      "max_turns": 3
     }
   ]
 }

@@ -218,6 +218,7 @@ def start_task(serial: str, task: dict, scratch: Path, phone_key: str | None = N
         "autostart": True,
         "request": task["request"],
         "auto_answer": task.get("auto_answer", "yes"),
+        "request_after_s": task.get("request_after_s", 4),
     }
     if phone_key:
         # The brain runs in the app (TICKETS.md #12) and calls Claude itself.
@@ -230,7 +231,7 @@ def start_task(serial: str, task: dict, scratch: Path, phone_key: str | None = N
     local.unlink()  # it can hold the key
     shell(
         serial,
-        f"run-as {PKG} sh -c 'mkdir -p files && rm -f files/memory.json "
+        f"run-as {PKG} sh -c 'mkdir -p files && rm -f files/memory.json files/session-up.json "
         f"&& cp /data/local/tmp/freefall.json files/freefall.json'",
     )
     shell(serial, "rm -f /data/local/tmp/freefall.json")
@@ -243,6 +244,11 @@ def judge(serial: str, task: dict, run: dict | None) -> tuple[bool, list[str]]:
     why = []
     if run is None:
         return False, ["no run_done before the suite's timeout"]
+    if "idle" in task:
+        log = shell(serial, f"run-as {PKG} cat files/freefall.log")
+        quiet, sent = log.find("screen: not sent"), log.find("you: ")
+        if not 0 <= quiet < sent:
+            why.append("the screen was still being sent before the request")
     for check in task.get("checks", []):
         got = shell(serial, check["cmd"])
         if not re.search(check["expect"], got, re.M):
@@ -310,6 +316,11 @@ def main() -> int:
                     before = dones().keys()
                     start = time.monotonic()
                     start_task(a.serial, task, scratch, phone_key)
+                    if "idle" in task:
+                        # The screen changes while the app sends nothing.
+                        time.sleep(task["request_after_s"] - 8)
+                        for cmd in task["idle"]:
+                            shell(a.serial, cmd)
                     run = None
                     while time.monotonic() - start < a.timeout:
                         time.sleep(2)

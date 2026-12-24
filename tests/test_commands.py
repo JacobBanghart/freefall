@@ -112,8 +112,34 @@ def test_a_text_tool_call_reads_as_the_command_line_it_spells():
     ]
     assert run('<parameter name="press">enter</parameter>\n</invoke>') == ["press enter"]
     # Plain lines inside a block run as they are; the block adds nothing.
-    assert run("<invoke>\npress enter\n</invoke>\nscroll 288 900 0 600") == ["press enter", "scroll 288 900 0 600"]
+    assert run("<invoke>\npress enter\n</invoke>\n") == ["press enter"]
     assert run('<invoke name="scroll">\n</invoke>') == []
+
+
+def test_the_command_after_a_text_tool_call():
+    """What Sonnet 5.5 writes after `</invoke>` (clients/android/TICKETS.md
+    #21, replayed turns): the command itself when the block was empty, the
+    same command again when it was not."""
+    from freefall.commands import LineParser
+
+    def run(text, chunk=1000):
+        p = LineParser(width=576, height=1280)
+        out = [c for i in range(0, len(text), chunk) for c in p.feed(text[i : i + chunk])] + p.flush()
+        return [c.raw for c in out], p.invokes, p.over
+
+    for chunk in (1, 7, 1000):
+        # Empty: the plain lines after it are the reply.
+        assert run('Look again.\n\n<invoke name="wait">\n</invoke>\n\nwait 1500', chunk) == (["wait 1500"], 1, False)
+        note = '<invoke name="note">\n</invoke>\nnote "Plan"\npress enter\n'
+        assert run(note, chunk) == (['note "Plan"', "press enter"], 1, False)
+        # Read: nothing after it runs, or one tap would be two.
+        text = '<invoke name="press">\n<parameter name="key">enter</parameter>\n</invoke>\n\npress enter\n</parameter>\n</invoke>'
+        assert run(text, chunk) == (["press enter"], 1, True)
+        assert run("<invoke>\npress enter\n</invoke>\nscroll 288 900 0 600\n", chunk) == (["press enter"], 1, True)
+        two = '<invoke name="press"><parameter name="key">enter</parameter></invoke><invoke name="wait"><parameter name="ms">900</parameter></invoke>'
+        assert run(two, chunk) == (["press enter"], 1, True)
+        # Block after empty block: the reply is over at the third.
+        assert run('<invoke name="scroll">\n</invoke>\n' * 40 + "press enter\n", chunk) == ([], 3, True)
 
 
 def test_more_shapes_of_text_tool_calls():

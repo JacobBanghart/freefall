@@ -819,7 +819,18 @@ pub struct LineParser {
     /// The verb of the last block that could not be read as a command (no
     /// arguments): the planner's feedback names it.
     pub unread_invoke: String,
+    /// Blocks closed so far, and those of them nothing could be read from.
+    /// An empty block is often followed by the command itself on a plain
+    /// line, so reading goes on after one; a block that gave a command is
+    /// often followed by the same command again, so nothing after it counts
+    /// (TICKETS.md #21).
+    pub invokes: u32,
+    pub unread_invokes: u32,
+    pub over: bool,
 }
+
+/// One reply was 1,231 tokens of empty blocks: this many end it.
+const MAX_UNREAD_INVOKES: u32 = 3;
 
 /// A tool call written as text: its name, its parameters, and the command
 /// lines written inside it.
@@ -864,13 +875,18 @@ impl LineParser {
             windows_keys,
             invoke: None,
             unread_invoke: String::new(),
+            invokes: 0,
+            unread_invokes: 0,
+            over: false,
         })
     }
 
     pub fn feed(&mut self, chunk: &str) -> Vec<Parsed> {
         self.buffer.push_str(chunk);
         let mut out = vec![];
-        while let Some(i) = self.buffer.find('\n') {
+        while !self.over
+            && let Some(i) = self.buffer.find('\n')
+        {
             let line = self.buffer[..i].to_string();
             self.buffer = self.buffer[i + 1..].to_string();
             out.extend(self.line(&line));
@@ -880,6 +896,9 @@ impl LineParser {
 
     pub fn flush(&mut self) -> Vec<Parsed> {
         let line = std::mem::take(&mut self.buffer);
+        if self.over {
+            return vec![];
+        }
         let mut out = if strip(&line).is_empty() {
             vec![]
         } else {
@@ -895,6 +914,9 @@ impl LineParser {
         if !self.in_fence && has_invoke_tag(line) {
             let mut out = vec![];
             for piece in invoke_pieces(line) {
+                if self.over {
+                    break;
+                }
                 out.extend(self.invoke_piece(&piece));
             }
             return out;
@@ -914,6 +936,9 @@ impl LineParser {
             } else {
                 vec![]
             };
+            if self.over {
+                return out;
+            }
             let (head, rest) = s.split_once('>').unwrap_or((&s, ""));
             self.invoke = Some(Invoke {
                 name: attr_name(head).unwrap_or_default(),
@@ -933,7 +958,7 @@ impl LineParser {
             } else {
                 vec![]
             };
-            if !strip(rest).is_empty() {
+            if !strip(rest).is_empty() && !self.over {
                 out.extend(self.line(rest));
             }
             return out;
@@ -958,16 +983,27 @@ impl LineParser {
 
     fn close_invoke(&mut self) -> Vec<Parsed> {
         let Some(inv) = self.invoke.take() else { return vec![] };
+        self.invokes += 1;
+        self.over = true;
         if inv.made > 0 {
             return vec![]; // it held plain command lines, already run
         }
-        for line in invoke_lines(&inv.name, &inv.params) {
+        // With nothing in it, `<invoke name="note">` is no command either: the
+        // line it means comes after it.
+        let lines = if inv.params.is_empty() {
+            vec![]
+        } else {
+            invoke_lines(&inv.name, &inv.params)
+        };
+        for line in lines {
             if let Some(Parsed::Command(c)) = self.parse(&line) {
                 self.count += 1;
                 return vec![Parsed::Command(c)];
             }
         }
         self.unread_invoke = invoke_verb(&inv.name, &inv.params);
+        self.unread_invokes += 1;
+        self.over = self.unread_invokes >= MAX_UNREAD_INVOKES;
         vec![]
     }
 
@@ -1228,11 +1264,31 @@ mod invoke_tests {
             run("<parameter name=\"press\">enter</parameter>\n</invoke>"),
             ["press enter"]
         );
-        assert_eq!(
-            run("<invoke>\npress enter\n</invoke>\nscroll 288 900 0 600"),
-            ["press enter", "scroll 288 900 0 600"]
-        );
+        assert_eq!(run("<invoke>\npress enter\n</invoke>\n"), ["press enter"]);
         assert!(run("<invoke name=\"scroll\">\n</invoke>").is_empty());
+    }
+
+    /// The command itself after an empty block, the same command again after
+    /// a full one (TICKETS.md #21; tests/test_commands.py has the same cases).
+    #[test]
+    fn the_command_after_a_text_tool_call() {
+        assert_eq!(
+            run("Look again.\n\n<invoke name=\"wait\">\n</invoke>\n\nwait 1500"),
+            ["wait 1500"]
+        );
+        assert_eq!(
+            run("<invoke name=\"note\">\n</invoke>\nnote \"Plan\"\npress enter\n"),
+            ["note \"Plan\"", "press enter"]
+        );
+        for text in [
+            "<invoke name=\"press\">\n<parameter name=\"key\">enter</parameter>\n</invoke>\n\npress enter\n</parameter>\n</invoke>",
+            "<invoke>\npress enter\n</invoke>\nscroll 288 900 0 600\n",
+            "<invoke name=\"press\"><parameter name=\"key\">enter</parameter></invoke><invoke name=\"wait\"><parameter name=\"ms\">900</parameter></invoke>",
+        ] {
+            assert_eq!(run(text), ["press enter"], "{text}");
+        }
+        let junk = "<invoke name=\"scroll\">\n</invoke>\n".repeat(40) + "press enter\n";
+        assert!(run(&junk).is_empty());
     }
 
     #[test]

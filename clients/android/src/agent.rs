@@ -228,6 +228,10 @@ struct Carry {
 /// again: the user has moved on, and the phone must not start acting by itself.
 const RESUME_WITHIN: Duration = Duration::from_secs(120);
 
+/// How long the screen is still sent after a request, after Live was asked to
+/// start and after a task's last news, with no task active and Live off.
+const AWAKE: Duration = Duration::from_secs(10);
+
 impl Carry {
     /// The task to take up again after a gap of `gone`, once. A request typed
     /// meanwhile replaces it: the brain runs one at a time.
@@ -393,6 +397,10 @@ fn session<T: Transport>(
         c.send_text(&text)?;
     }
     let mut last_frame = Instant::now() - Duration::from_secs(5);
+    // With nothing to do the screen stays on the phone: no frames, no
+    // element tables. A request opens the window before its task is active.
+    let mut awake_until = Instant::now() + AWAKE;
+    let mut watching = true;
     let mut shown_results = 0;
     let mut shown_said = 0;
     let mut sent_frames = 0u32;
@@ -454,6 +462,7 @@ fn session<T: Transport>(
         loop {
             match cmds.try_recv() {
                 Ok(Cmd::Text(text)) => {
+                    awake_until = Instant::now() + AWAKE;
                     say(ui, format!("you: {text}"));
                     c.send_text(&text)?;
                     if !mem.question.is_empty() {
@@ -468,7 +477,10 @@ fn session<T: Transport>(
                     c.set_memory(&mem.context())?;
                     say(ui, "memory cleared".into());
                 }
-                Ok(Cmd::LiveStart) => c.live_start(s.live_provider.as_deref(), s.speak)?,
+                Ok(Cmd::LiveStart) => {
+                    awake_until = Instant::now() + AWAKE;
+                    c.live_start(s.live_provider.as_deref(), s.speak)?;
+                }
                 Ok(Cmd::LiveStop) => {
                     c.live_stop()?;
                     if let Some(p) = &player {
@@ -603,6 +615,8 @@ fn session<T: Transport>(
                     } else {
                         running.remove(&id);
                     }
+                    // Also after it ends: the last frames show how it went.
+                    awake_until = Instant::now() + AWAKE;
                     ui(Update::Busy(!running.is_empty()));
                     // Freefall never sees its own screen, and with one app only
                     // that app: a task started here (or by voice) brings it.
@@ -674,7 +688,19 @@ fn session<T: Transport>(
             }
             played_at = now;
         }
-        if !c.stopped() && last_frame.elapsed() >= Duration::from_secs(1) {
+        let watch = live_on || !running.is_empty() || asking.is_some() || Instant::now() < awake_until;
+        if watch != watching {
+            watching = watch;
+            say(
+                ui,
+                if watch {
+                    "screen: sending again".into()
+                } else {
+                    format!("screen: not sent while there is nothing to do ({sent_frames} frames so far)")
+                },
+            );
+        }
+        if watch && !c.stopped() && last_frame.elapsed() >= Duration::from_secs(1) {
             last_frame = Instant::now();
             match c.capture_once() {
                 Ok(true) => {

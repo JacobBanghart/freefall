@@ -655,6 +655,14 @@ class LineParser:
     # The verb of the last block that could not be read as a command (no
     # arguments): the planner's feedback names it.
     unread_invoke: str = ""
+    # Blocks closed so far, and those of them nothing could be read from. An
+    # empty block is often followed by the command itself on a plain line
+    # (`<invoke name="wait">`, `</invoke>`, `wait 1000`), so reading goes on
+    # after one; a block that gave a command is often followed by the same
+    # command again, so nothing after it counts (TICKETS.md #21).
+    invokes: int = 0
+    unread_invokes: int = 0
+    over: bool = False
 
     def __post_init__(self) -> None:
         if self.space not in COORDINATE_SPACES:
@@ -667,13 +675,15 @@ class LineParser:
     def feed(self, chunk: str) -> list[Parsed]:
         self.buffer += chunk
         out: list[Parsed] = []
-        while "\n" in self.buffer:
+        while "\n" in self.buffer and not self.over:
             line, self.buffer = self.buffer.split("\n", 1)
             out.extend(self._line(line))
         return out
 
     def flush(self) -> list[Parsed]:
         line, self.buffer = self.buffer, ""
+        if self.over:
+            return []
         out = self._line(line) if line.strip() else []
         if self.invoke is not None:
             out.extend(self._close_invoke())  # the reply stopped at </invoke>
@@ -683,6 +693,8 @@ class LineParser:
         if not self.in_fence and INVOKE_TAG.search(line):
             out: list[Parsed] = []
             for piece in INVOKE_PIECES.findall(line):
+                if self.over:
+                    break
                 out.extend(self._invoke_piece(piece))
             return out
         out = self._plain(line)
@@ -694,6 +706,8 @@ class LineParser:
         s = piece.strip()
         if s.startswith("<invoke"):
             out = self._close_invoke() if self.invoke is not None else []
+            if self.over:
+                return out
             head, _, rest = s.partition(">")
             m = re.match(r'<invoke\b[^>]*?name\s*=\s*"([^"]*)"', head)
             self.invoke = [m.group(1) if m else "", [], 0]
@@ -703,7 +717,7 @@ class LineParser:
             head, _, rest = s.partition(">")
             self.prose.append(head + ">")
             out = self._close_invoke() if self.invoke is not None else []
-            return out + (self._line(rest) if rest.strip() else [])
+            return out + (self._line(rest) if rest.strip() and not self.over else [])
         m = re.match(r'<parameter\b[^>]*?name\s*=\s*"([^"]*)"\s*>(.*?)(?:</parameter>)?$', s, re.S)
         if m:
             self.prose.append(s)
@@ -718,14 +732,21 @@ class LineParser:
     def _close_invoke(self) -> list[Parsed]:
         name, params, made = self.invoke
         self.invoke = None
+        self.invokes += 1
+        self.over = True
         if made:
             return []  # it held plain command lines, already run
-        for line in invoke_lines(name, params):
+        # With nothing in it, `<invoke name="note">` is no command either: the
+        # line it means comes after it.
+        for line in invoke_lines(name, params) if params else ():
             p = self._parse(line)
             if isinstance(p, Command):
                 self.count += 1
                 return [p]
         self.unread_invoke = invoke_verb(name, params)
+        self.unread_invokes += 1
+        # One reply was 1,231 tokens of empty blocks: enough of them end it.
+        self.over = self.unread_invokes >= MAX_UNREAD_INVOKES
         return []
 
     def _plain(self, line: str) -> list[Parsed]:
@@ -755,6 +776,7 @@ class LineParser:
         return parse_line(line, width=self.width, height=self.height, index=self.count, elements=self.elements)
 
 
+MAX_UNREAD_INVOKES = 3
 INVOKE_TAG = re.compile(r"</?invoke\b|<parameter\b")
 # A line split at each tag: text before the first tag, then each tag with the text up to the next.
 INVOKE_PIECES = re.compile(r"[^<]+|<[^<]*(?:<(?!invoke\b|/invoke\b|parameter\b)[^<]*)*")

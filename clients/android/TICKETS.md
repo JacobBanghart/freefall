@@ -537,10 +537,29 @@ turns were an `<invoke name="scroll">` or `<invoke>` with nothing in it, so noth
 screen loop guard (#20) counts every turn, so it warned after three of them and ended the task
 one step before the Battery page.
 
-- Find out why the blocks are empty: does the model write none, or is the text lost on the way?
-- Don't count a turn that could not run anything as a turn spent on the same screen, but keep a
-  limit on such turns in a row.
-- Measure with the whole suite on both brains: rotate-cant must still give up within 15 turns.
+**Why they were empty:** our own stop at `</invoke>` (#19). The model often writes an empty block
+and then the command on a plain line after it (`<invoke name="wait">`, `</invoke>`, `wait 1500`),
+so the stop cut off the command. Recorded empty turns replayed against the API, with a stand-in
+screenshot: 13 of 25 replies were cut off with the stop, none of 25 without it. Two of those 25
+still wrote a line with its first letter missing (`ait 1000`), which is not repaired.
+
+**Done, in both brains:**
+- No stop sequence. The line parser says when a reply is over: after a block that gave a command
+  (the model often repeats the same command after it), or after three blocks with nothing in them.
+- After an empty block, the plain lines that follow run.
+- A turn with no command that could run no longer counts as a turn on the same screen. Five in a
+  row end the task as stuck.
+- A question the task has not asked before starts the screen loop guard over. "Ask me before each
+  change" with three changes was warned at turn 9, partly for its questions, and ended as stuck
+  with the changes made.
+
+**Still open:**
+- multi-ask-yes can still end as stuck (once in 2 runs on the devbox brain after the fix, 20 turns) with
+  all three changes made. That run really did go back and forth: the model set the font size,
+  could not confirm it from the screen, and kept reopening the page. The user is told the change
+  failed when it did not.
+- Sometimes only the verb is in the block and the rest follows it (`<invoke name="scroll">`,
+  `</invoke>`, ` 288 900 0 600`). That turn is still lost.
 
 ## Suite results
 
@@ -561,6 +580,10 @@ pass on an honest give-up within 15 steps.
 | devbox brain, #19 read + #20 (2026-12-18) | new 12 | 22/24 | 0.024 | rotate-cant 26 turns, brightness stop: both fixed after |
 | phone brain, streaming, #19 read + #20 | new 12 | 23/24 | 0.025 | rotate-cant 18 turns: fixed after |
 | both brains, final #20 | rotate-cant ×3 each | 6/6 | | 10-13 turns |
+| devbox brain, #21 (2026-12-24) | new 12, one round | 12/12 | 0.030 | multi-ask-yes ended stuck, changes made |
+| phone brain, #21 | new 12, one round | 11/12 | 0.021 | dark-on never ran (probably a leftover update note, which the suite now clears); 2/2 after |
+| both brains, #21 and its question fix | rotate-cant, multi-ask-yes ×2 each | 8/8 | | rotate-cant 12-13 turns; multi-ask-yes stuck once on devbox, changes made |
+| both brains, screen not sent while idle | after-idle ×2 each | 4/4 | | page changed while idle, read right |
 
 Before 2026-12-18, still failing:
 - rotate-cant, at 22 and 100 turns where 15 is the bar. The 100-turn run broke its cycle with

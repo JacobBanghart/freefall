@@ -643,9 +643,11 @@ impl Home {
             let live = std::mem::take(&mut self.autostart_live);
             self.open_session(!live, None);
             if !request.is_empty() {
+                // After session.created and the app's launch, or later: the
+                // suite sends one after an idle spell ("request_after_s").
+                let after = read_config().and_then(|c| c.get("request_after_s")?.as_u64()).unwrap_or(4);
                 std::thread::spawn(move || {
-                    // After session.created and the app's launch.
-                    std::thread::sleep(Duration::from_secs(4));
+                    std::thread::sleep(Duration::from_secs(after));
                     send(Cmd::Text(request));
                 });
             }

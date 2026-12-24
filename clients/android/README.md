@@ -12,7 +12,7 @@ Sideload only: Google Play restricts AccessibilityService apps that aren't acces
 | Part | Android | Desktop counterpart |
 |---|---|---|
 | Scope | Always bound to one app, the package you pick: Android reads and captures only that app (`set_readable`) | Private mode |
-| Frames | The app's top window via `AccessibilityService.takeScreenshot(OfWindow)`, JPEG, long edge 1280 px, once a second. No MediaProjection | ScreenCaptureKit, WGC, X11, portal |
+| Frames | The app's top window via `AccessibilityService.takeScreenshot(OfWindow)`, JPEG, long edge 1280 px, once a second while a task runs, Live is on or a question is open (and 10 s around them); otherwise the screen stays on the phone. No MediaProjection | ScreenCaptureKit, WGC, X11, portal |
 | Element table | The window's node tree, with roles mapped to the core's (`field`, `button`, `checkbox`, …). Rows with no name are named from their children's text. Password fields and everything under them are never read | AX, UIA, AT-SPI |
 | Dry-run (default) | Plans every line, posts nothing | same |
 | Background | `press #N`, `type #N`, `focus #N` through accessibility actions. `type "…"` sets the focused field, `press escape` is Back, and `scroll` makes the list under the point scroll itself. Taps and drags are refused | AX, UIA, AT-SPI actions |

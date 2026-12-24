@@ -288,7 +288,8 @@ fn a_request_is_planned_run_and_done() {
     // The model saw the screenshot, the element table and its own progress.
     let first = &run.calls[0];
     assert_eq!(first.model, "claude-sonnet-5-5");
-    assert_eq!(first.stop_sequences, ["</invoke>"]);
+    // A stop at </invoke> cut off the command after an empty block (TICKETS.md #21).
+    assert!(first.stop_sequences.is_empty());
     assert!(first.cache_system && first.image.as_ref().is_some_and(|i| !i.bytes.is_empty()));
     assert!(first.system.contains("press #N"), "the element prompt is on");
     assert!(
@@ -559,6 +560,47 @@ fn a_text_tool_call_runs_as_its_command_line() {
     .run();
     assert_eq!(run.commands()[0], "press #1");
     assert!(!run.user(1).contains("no tools here"), "{}", run.user(1));
+}
+
+#[test]
+fn the_command_after_an_empty_text_tool_call_runs_and_a_copy_after_a_full_one_does_not() {
+    let run = Setup::new("turn on dark mode", |n, _| match n {
+        0 => "I'll tap it.\n\n<invoke name=\"press\">\n</invoke>\n\npress #1\n".into(),
+        1 => "<invoke name=\"press\">\n<parameter name=\"target\">#2</parameter>\n</invoke>\n\npress #2\n</invoke>"
+            .into(),
+        _ => "done \"Dark mode is on.\"".into(),
+    })
+    .run();
+    let presses: Vec<_> = run.commands().into_iter().filter(|c| c.starts_with("press")).collect();
+    assert_eq!(presses, ["press #1", "press #2"]);
+    assert!(!run.user(1).contains("no tools here"), "{}", run.user(1));
+}
+
+#[test]
+fn a_new_question_starts_the_screen_loop_guard_over_and_a_repeated_one_does_not() {
+    let steps = ["press #1", "press #2", "click 120 140", "scroll 200 400 0 100"];
+    let turns = |same: bool| {
+        Setup::new("change three settings, ask me first", move |n, _| match n % 5 {
+            0 if same => "ask \"Go on?\"".into(),
+            0 => format!("ask \"Change setting {n}?\""),
+            i => steps[i - 1].into(),
+        })
+        .run()
+        .run_done()["turns"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(turns(true), 10);
+    assert!(turns(false) > 10);
+}
+
+#[test]
+fn replies_with_no_commands_end_the_task() {
+    let run = Setup::new("open settings", |_, _| "Let me look at this screen.".into()).run();
+    let done = run.run_done();
+    assert_eq!(done["status"], "stuck");
+    assert_eq!(done["turns"], 5);
+    assert!(done["error"].as_str().unwrap().contains("no command that could run"));
 }
 
 #[test]

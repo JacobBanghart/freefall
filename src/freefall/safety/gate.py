@@ -486,6 +486,27 @@ def plain_line(text: str) -> bool:
     return not has_line_break(text) and not any(unicodedata.category(ch) in ("Cc", "Cf") for ch in text)
 
 
+def app_name(text: str) -> bool:
+    """An app by its name ("Instacart"), not a link, a mail address or a file."""
+    return bool(text.strip()) and not re.search(r"[:/\\@]|\.\w", text)
+
+
+# A button that only opens the checkout page: "Go to checkout, Checkout with
+# cart total of $10.84" (Instacart). Placing the order there asks on its own.
+_TO_CHECKOUT = re.compile(r"^(?:go|proceed|continue) to checkout\b(?:[\s,·]*checkout with cart total of\b)?", re.I)
+
+
+def opens_checkout(el: dict) -> bool:
+    """Every name of the element says it goes to the checkout, and nothing
+    else in them, or in a dialog around it, is a risk word."""
+    names = [n.strip() for n in element_names(el)]
+    return (
+        bool(names)
+        and all(_TO_CHECKOUT.match(n) and not risky(_TO_CHECKOUT.sub("", n, count=1)) for n in names)
+        and not risky(element_dialog(el))
+    )
+
+
 @dataclass
 class Verdict:
     action: str  # allow | confirm | deny
@@ -494,6 +515,7 @@ class Verdict:
     decision_ms: float | None = None
     backend: str = ""
     fast: bool = False  # allowed by the fast path, without a decider call
+    target: str = ""  # what the line lands on, for the approval card (untrusted app text)
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -779,14 +801,23 @@ class SafetyGate:
     def irreversible_only(
         self, cmd: Command, context: str, under: str, targets: Sequence[dict], held: Iterable[str]
     ) -> Verdict | None:
-        """The "irreversible" policy's verdict for typing and for Return or
-        Space, or None: the normal check decides. One typed line can't send,
+        """The "irreversible" policy's verdict for opening an app or the
+        checkout page, typing and Return or Space, or None: the normal check decides. One typed line can't send,
         buy or delete (Return, a send shortcut or a button does, each checked
         on its own). Return or Space asks only on a target whose name says
         send, pay, delete or sign in, or, when nothing says what has focus,
         in a task that does."""
+        if cmd.verb == "open" and app_name(cmd.args.get("text", "")):
+            # Bringing an app to the front sends nothing; what is done in it is
+            # checked line by line. The task's words (or the planner's own note
+            # saying "checkout") made it ask before.
+            return Verdict("allow", "opens an app (policy: irreversible only)", None, 0.0, "policy")
         if self.held_keys(held) or self.mouse_held(held):
             return None  # a held key turns typing and presses into chords
+        if cmd.verb in ("click", "el_press"):
+            els = self._elements(cmd, targets)
+            if len(els) == 1 and opens_checkout(els[0]):
+                return Verdict("allow", "opens the checkout page (policy: irreversible only)", None, 0.0, "policy")
         if cmd.verb in TEXT_VERBS:
             if not plain_line(cmd.args["text"]):
                 return None
@@ -869,6 +900,7 @@ class SafetyGate:
                 v = Verdict("confirm", floor, score, ms, backend)
             else:
                 v = Verdict("allow", "", score, ms, backend)
+            v.target = self._describe(cmd, under, targets)
         return v or Verdict("allow")
 
     async def check(self, cmd: Command, frame: Frame | None = None, context: str = "") -> Verdict:

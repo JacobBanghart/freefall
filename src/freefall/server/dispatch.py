@@ -146,6 +146,8 @@ class WireGate(SafetyGate):
             else (verdict.reason if verdict.reason.startswith("the focused element") else "")
         )
         what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
+        if what == cmd.raw and verdict.target:
+            what = f"{cmd.raw} ({verdict.target})"  # a tap by position: say what is there
         approved = await s.request(
             key,
             "confirm.request",
@@ -235,6 +237,8 @@ class WireSink(Executor):
             return ExecResult(cmd, error="guide_mode: Guide never acts")
         if cmd.verb == "say":
             await s.emit("say", text=cmd.args["text"])
+            if (live := getattr(s, "live", None)) is not None:
+                await live.planner_said(cmd.args["text"])
         if cmd.verb == "task":
             await s.publish_tasks()
         if s.local:

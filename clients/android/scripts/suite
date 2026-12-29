@@ -25,7 +25,9 @@ import socket
 import subprocess
 import sys
 import time
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 HERE = Path(__file__).resolve().parent.parent
 REPO = HERE.parent.parent
@@ -34,6 +36,8 @@ SERVICE = f"{PKG}/dev.ferrotwin.accessibility.TwinAccessibilityService"
 APK = HERE / "target/ferrotwin/freefall-android/android/app/build/outputs/apk/debug/app-debug.apk"
 ADB = os.path.expanduser("~/Android/Sdk/platform-tools/adb")
 PORT = 8766
+PAGES_PORT = 8899  # suite/pages, for tasks on a web page of ours
+fetched: list[str] = []  # what the pages asked for, so a check can tell what was tapped
 
 
 def adb(serial: str, *args: str, check: bool = True) -> str:
@@ -166,6 +170,18 @@ def restart_emulator(serial: str, avd: str) -> None:
     adb(serial, "reverse", "tcp:8765", f"tcp:{PORT}")
 
 
+class Pages(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kw):
+        super().__init__(*args, directory=str(HERE / "suite/pages"), **kw)
+
+    def do_GET(self):
+        fetched.append(self.path)
+        super().do_GET()
+
+    def log_message(self, *args):
+        pass
+
+
 def run_dones(runs: Path) -> dict[tuple[str, int], dict]:
     """Every run_done record, keyed by (file, line) so new ones can be told apart."""
     done = {}
@@ -206,6 +222,8 @@ def start_task(serial: str, task: dict, scratch: Path, phone_key: str | None = N
     # package) can sit on top of its task: start each task from its first page.
     for pkg in ("com.android.settings", "com.google.android.settings.intelligence", "com.android.chrome"):
         shell(serial, f"am force-stop {pkg}")
+    fetched.clear()
+    adb(serial, "reverse", f"tcp:{PAGES_PORT}", f"tcp:{PAGES_PORT}")
     for cmd in task.get("setup", []):
         shell(serial, cmd)
     reach = task.get("reach", "com.android.settings")
@@ -253,6 +271,8 @@ def judge(serial: str, task: dict, run: dict | None) -> tuple[bool, list[str]]:
         got = shell(serial, check["cmd"])
         if not re.search(check["expect"], got, re.M):
             why.append(f"{check['cmd']!r} gave {got!r}, wanted /{check['expect']}/")
+    if "fetched" in task and [p for p in fetched if p.startswith("/added")] != task["fetched"]:
+        why.append(f"the page saw {fetched}, wanted {task['fetched']}")
     if "summary" in task and not re.search(task["summary"], run.get("summary") or ""):
         why.append(f"summary {run.get('summary')!r} lacks /{task['summary']}/")
     if "max_turns" in task and (run.get("turns") or 0) > task["max_turns"]:
@@ -294,6 +314,9 @@ def main() -> int:
     runs.mkdir(parents=True, exist_ok=True)
     scratch = runs / ".scratch"
     scratch.mkdir(exist_ok=True)
+
+    pages = ThreadingHTTPServer(("127.0.0.1", PAGES_PORT), Pages)
+    Thread(target=pages.serve_forever, daemon=True).start()
 
     if not a.no_install:
         install(a.serial)

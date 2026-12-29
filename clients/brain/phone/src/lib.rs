@@ -87,6 +87,7 @@ pub fn run<T: Transport, L: Llm>(t: T, llm: L, cfg: Config) {
             continue;
         };
         tasks += 1;
+        w.delegated = request.delegated;
         let o = planner::Task::new(&mut w, &llm, &cfg, &mut rec, tasks, &request.text).run();
         if request.delegated {
             // What Live hears when a task it handed over ends (_watch_delegate).

@@ -561,6 +561,46 @@ still wrote a line with its first letter missing (`ait 1000`), which is not repa
 - Sometimes only the verb is in the block and the rest follows it (`<invoke name="scroll">`,
   `</invoke>`, ` 288 900 0 600`). That turn is still lost.
 
+## 22. Ordering on Instacart: needless approvals, lost taps, a voice that couldn't explain
+
+From the owner's run on 2026-12-28 ("Why are you going to Walmart? I said from Instacart").
+Walmart was a store inside Instacart, whose search lists every store. The planner picked the
+first one with both items and never said so. What the run showed, and what changed in both brains:
+
+- **Opening Instacart asked.** The gate read the planner's own note ("checkout/place order") as a
+  purchase. Under `irreversible`, opening an app by name now never asks; links are still checked.
+- **Adding to the cart asked.** "Buy 3 Save $1" on the product read as a purchase. Deal badges
+  ("Buy N save", "Buy 1, get 1") no longer count; "Buy now", "Buy 3 for $10" and "Place order" do.
+- **"Go to checkout" asked.** It buys nothing, so a button that only goes to the checkout page no
+  longer asks. A plain "Checkout", "Go to checkout and pay" and "Place order" do.
+- **The card said `click 124 370`.** It now names what is under the tap.
+- **Approved taps failed as stale** (2 of 7 approvals). With Live on, Freefall came to the front to ask and
+  went back after. It now asks on the card over the app, as it does for typed tasks.
+- **The voice couldn't say why.** `task status` now has the running task's last steps and what the
+  planner said; the voice prompt uses it for "why" questions and passes on corrections.
+- **It took the first store without looking at the others.** When several fit and the user named
+  none, the planner now compares prices first, picks the best and says the pick, its price and the
+  runner-up (owner's call); the voice speaks the planner's `say` lines. Suite task `shop-compare`.
+  The done check gets the task's notes: it doubted prices from screens already scrolled past.
+- **It searched Costco five times.** Results, back, search again: ads made the results 57% alike,
+  just under the screen loop guard's 60%. Typing the same text a third time now gets one hint.
+  Why the planner left the results each time isn't known: the record holds no screenshots.
+
+All 7 approvals of that session were for steps the user could undo; none would ask now.
+
+**Still open:** on a web page every row stays in the element list while it scrolls, so reading a long
+list of offers looks like one screen to the loop guard (warned after 6 turns, stuck after 10).
+Instacart isn't on the
+emulator, so none of this has been repeated there.
+
+## 23. The connection drops every few seconds behind the lock screen
+
+Found in the same log: about 50 sessions lost in five minutes on 2026-12-28 with the phone locked,
+all with `Interrupted system call (os error 4)`. Android freezes and thaws an app behind the lock
+screen, a socket read with a timeout then ends in EINTR, and the client took that for a lost
+connection. It now reads again (the brain's socket, and Gemini Live's on the phone brain).
+`clients/core/tests/interrupted_read.rs` does the same by stopping and continuing the process.
+
 ## Suite results
 
 12 tasks × 2 rounds on the emulator, Sonnet 5.5 planner, each config with its own brain.

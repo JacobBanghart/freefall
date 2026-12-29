@@ -26,6 +26,7 @@ from typing import Any
 from PIL import Image, ImageChops
 
 from .. import device_apps, draw
+from ..brain.loop import _redact_typed
 from ..commands import POINTER, VERB_ALIASES, Command, Rejected, parse_line
 from ..decide.base import Question
 from ..types import Frame, ToolSpec
@@ -87,7 +88,9 @@ ANDROID_SIGHT = (
 VOICE_PROMPT = """You are Freefall's voice on the user's {device}. You hear the user live and see their screen, but a separate planner does the looking, answering and acting.
 
 - For anything about the screen or the {device_short}, a question or a task, call task with op "delegate" and the user's request in their own words. Then say in a few words that you're on it.
-- When a [Freefall note] arrives, tell the user its result in one or two plain sentences.
+- When a [Freefall note] arrives, tell the user what it says in one or two plain sentences.
+- If the user asks what Freefall is doing or why, call task with op "status" and explain it in a sentence from the task's notes and steps. If they don't say why, say you don't know.
+- If the user corrects a running task ("I said Costco"), call task with op "stop", then with op "delegate" and the whole request again with the correction in it.
 - Never answer a question about the screen yourself, and never invent settings, permissions or steps. If the planner's note doesn't answer it, say so.
 - If the user says stop, call task with op "stop". Small talk and questions about you need no tool.
 - Keep spoken replies short. Spelled letters ("J E V") mean that exact word."""
@@ -161,6 +164,7 @@ REPORT_TOOL = ToolSpec(
     {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
 )
 REPORT_LINE = (
+    "\n- A question about what Freefall is doing is not a report: answer it, or pass on the correction, first."
     "\n- If the user asks you to report a problem, or says Freefall did the wrong thing or got stuck, call report "
     "with what went wrong in their words, then say it went to the place they set up for reports, such as their own T3 "
     "thread. It goes only there, never to Freefall's developers or anyone else."
@@ -183,6 +187,7 @@ REMEMBER_LINE = (
     '\n- If the user asks you to remember something about an app ("remember that in Instacart ..."), call '
     "remember with the app and their words, then say it's saved. Never save anything the user didn't say."
 )
+STATUS_STEPS = 8  # how many of the running task's last steps `task status` tells
 REMEMBER_HEARD_S = 60.0  # remember only within this long after the user spoke
 
 VOICE_TOOLS = [t for t in TOOLS if t.name in ("say", "task")]
@@ -769,7 +774,25 @@ class LiveAgent:
         if op == "stop":
             await s.stop()
             return {"ok": True}
-        return {"ok": True, "tasks": [s.describe(t) for t in s.tasks.recent(8)]}
+        now = {"now": doing} if (doing := self.progress()) else {}
+        return {"ok": True, "tasks": [s.describe(t) for t in s.tasks.recent(8)], **now}
+
+    def progress(self) -> dict:
+        """What the running task last did and told the user, for "why are you
+        doing that?" (TICKETS.md #22). Typed text stays out of it."""
+        b = getattr(self.s, "planning", None)
+        if b is None:
+            return {}
+        steps = [_redact_typed(c) for c in b.confirmed if not c.startswith("note ")]
+        return {"steps": steps[-STATUS_STEPS:], "said": b.said[-3:]}
+
+    async def planner_said(self, text: str) -> None:
+        """The planner's `say` while Live is only its voice: spoken too."""
+        if self.delegate_all and not self.closed:
+            try:
+                await self.backend.send_text(f"[Freefall note] {text}"[:500])
+            except Exception as exc:
+                self.metrics.errors.append(f"note: {exc}"[:200])
 
     async def tool_report(self, text: str = "") -> dict:
         """The user's problem report, with the last task and its lines."""

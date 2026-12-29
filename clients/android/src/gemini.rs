@@ -3,11 +3,11 @@
 //! key (freefall.json `gemini_key`) goes in the `x-goog-api-key` header and
 //! nowhere else: never logged, never in an error.
 
-use std::io::ErrorKind;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
 
+use freefall_client_core::transport::nothing_read;
 use freefall_phone_brain::live::{LiveConnect, LiveSocket};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
@@ -110,7 +110,7 @@ impl LiveSocket for Socket {
                 Err(format!("Gemini Live closed the socket ({})", self.clean(why.trim())))
             }
             Ok(_) => Ok(None), // ping, pong: tungstenite answers them
-            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(None),
+            Err(tungstenite::Error::Io(e)) if nothing_read(&e) => Ok(None),
             Err(e) => Err(format!("Gemini Live: {}", self.clean(e))),
         }
     }

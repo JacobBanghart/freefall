@@ -22,15 +22,16 @@ const APP: TargetBinding = TargetBinding {
     start_time: 1,
 };
 
-/// Claude: taps Wi-Fi, then says done.
+/// Claude: says what it picked and taps Wi-Fi, then says done.
 struct Planner(Mutex<usize>);
 
 impl Llm for Planner {
     fn stream(&self, _req: LlmRequest, on_text: &mut dyn FnMut(&str) -> bool) -> Result<LlmReply, String> {
         let mut n = self.0.lock().unwrap();
         let text = if *n == 0 {
-            "press #1\n"
+            "say \"I'll use the home network.\"\npress #1\n"
         } else {
+            std::thread::sleep(Duration::from_millis(400)); // long enough to ask for the status
             "done \"Wi-Fi is on\"\n"
         };
         *n += 1;
@@ -211,12 +212,25 @@ fn live_hears_a_request_runs_it_on_the_phone_and_says_how_it_went() {
         true
     );
 
+    // What the planner says on the way reaches Gemini, which speaks for it,
+    // and so do its steps when Gemini asks what it is doing.
+    h.until("the planner's say", |h| {
+        h.sent(|v| v["realtimeInput"]["text"] == "[Freefall note] I'll use the home network.")
+            .is_some()
+    });
+    h.hear(json!({"toolCall": {"functionCalls": [{"id": "f2", "name": "task", "args": {"op": "status"}}]}}));
+    let status = |h: &Harness| h.sent(|v| v["toolResponse"]["functionResponses"][0]["id"] == "f2");
+    h.until("the status", |h| status(h).is_some());
+    let told = &status(&h).unwrap()["toolResponse"]["functionResponses"][0]["response"];
+    assert_eq!(told["tasks"][0]["title"], "turn on wifi");
+    assert_eq!(told["now"]["said"], json!(["I'll use the home network."]));
+
     // The task runs on the phone brain and Gemini hears how it ended.
     let note = |h: &Harness| {
         h.sent(|v| {
             v["realtimeInput"]["text"]
                 .as_str()
-                .is_some_and(|t| t.starts_with("[Freefall note]"))
+                .is_some_and(|t| t.starts_with("[Freefall note] Delegated"))
         })
     };
     h.until("the note", |h| note(h).is_some());

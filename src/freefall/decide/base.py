@@ -123,7 +123,9 @@ def report_true() -> Question:
             "true? The latest screenshot shows only the last screen, so judge what it shows by the screen and "
             "earlier steps by the actions. It is false when the screen contradicts the report, when it says "
             "something was already so but the actions show the agent changed it, or when it says the agent "
-            "changed something no action touched. Wording and extra detail do not matter."
+            "changed something no action touched. The agent's notes say what it read on screens it has left: a "
+            "detail that matches them (a price in another store) is not false because the last screen lacks "
+            "it, but a note never proves that something was done. Wording and extra detail do not matter."
         ),
     )
 

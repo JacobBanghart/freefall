@@ -82,3 +82,13 @@ def test_a_report_doubted_three_times_ends_unverified_with_the_claim():
     result = asyncio.run(brain.run("turn on dark theme"))
     assert result.status == "unverified" and result.summary == "Dark theme is on."
     assert "doubted three times" in result.error and len(provider.calls) == 3
+
+
+def test_the_checker_gets_the_notes_the_task_took():
+    """Prices compared on screens it has left are not made up (TICKETS.md #22)."""
+    script = 'note "Walmart $5.42, Vallarta $3.99"\nclick 10 10\ndone "Vallarta is cheapest."\n'
+    brain, _, _, _ = _live([script], early_done_threshold=None)
+    _screen_moves_after_each_action(brain)
+    checker = brain.done_decider = FakeDecider({"report_true": 0.95})
+    assert asyncio.run(brain.run("order bouillon")).status == "done"
+    assert "Notes it took on the way: Walmart $5.42, Vallarta $3.99" in checker.calls[0]["text"]

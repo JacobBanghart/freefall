@@ -260,22 +260,6 @@ fn work_app(shared: &Shared) -> Option<String> {
     }
 }
 
-/// After an approval, the app comes back to the front before the action
-/// runs (it acts only on the app in front).
-fn come_back(shared: &Shared) {
-    let Some(package) = work_app(shared) else { return };
-    if ferrotwin_apps::launch(&package).is_err() {
-        return;
-    }
-    let until = Instant::now() + Duration::from_secs(3);
-    while !backends::in_front(&package) && Instant::now() < until {
-        thread::sleep(Duration::from_millis(100));
-    }
-    // The app's open animation moves its elements for a few hundred ms; the
-    // approved line acts only on an element still where the brain saw it.
-    thread::sleep(Duration::from_millis(700));
-}
-
 fn mode_name(m: Mode) -> &'static str {
     m.as_str()
 }
@@ -416,8 +400,6 @@ fn session<T: Transport>(
     let mut live_on = false;
     // An open confirmation: until when it waits for the user (then it is denied).
     let mut asking: Option<Instant> = None;
-    // It was asked on the card over the work app: Freefall never came forward.
-    let mut on_card = false;
     // Live's voice, opened with the first reply; samples played at the last
     // check, to log each reply's length once it has played.
     let mut player: Option<Player> = None;
@@ -453,9 +435,6 @@ fn session<T: Transport>(
                 asking = None;
                 crate::show_confirm("");
                 say(ui, format!("confirm answered {approved}"));
-                if approved && !on_card {
-                    come_back(&shared);
-                }
                 c.answer_confirm(approved)?;
             }
         }
@@ -556,15 +535,11 @@ fn session<T: Transport>(
                     while confirms.try_recv().is_ok() {} // answers to nothing
                     say(ui, format!("confirm? {}", r.summary));
                     crate::show_confirm(&r.summary);
-                    // Typed, it asks on a card over the app at work, so the
-                    // user never leaves it (owner's call, TICKETS.md #7). Live
-                    // asks by voice, and Freefall comes forward to show it too.
-                    on_card = !live_on;
-                    if on_card {
-                        crate::show_card(&r.summary);
-                    } else if let Err(e) = ferrotwin_apps::launch(APP_ID) {
-                        say(ui, format!("could not come forward to ask: {e:?}"));
-                    }
+                    // It asks on a card over the app at work, with Live on
+                    // too, so the user never leaves it (owner's call,
+                    // TICKETS.md #7). Freefall coming forward and going back
+                    // made approved taps stale (#22).
+                    crate::show_card(&r.summary);
                     asking = Some(Instant::now() + Duration::from_secs_f64(r.countdown_s.clamp(1.0, 120.0)));
                 }
                 BrainEvent::Commands(batch) => {

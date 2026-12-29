@@ -46,7 +46,7 @@ def test_a_report_reaches_the_command_once_per_failure_with_keys_scrubbed(tmp_pa
         await r.drain()
 
     asyncio.run(run())
-    got = sent(out)
+    got = sorted(sent(out), key=len, reverse=True)  # each runs its own process: either can land first
     assert len(got) == 2
     assert "Task: add toilet paper to my cart" in got[0]
     assert "press enter (denied: the focused element is unknown" in got[0]

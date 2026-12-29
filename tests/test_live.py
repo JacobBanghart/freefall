@@ -6,6 +6,7 @@ import base64
 import json
 import math
 from io import BytesIO
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -1343,3 +1344,45 @@ def test_live_delegate_refuses_act_and_offers_only_say_and_task():
     acted, result = asyncio.run(run())
     assert acted == []
     assert result is not None and result["ok"] is False and "unknown tool act" in result["error"]
+
+
+def test_live_status_tells_the_running_tasks_steps_without_typed_text():
+    async def run():
+        s, _ = local_session()
+        s.ws = AsyncMock()
+        agent = LiveAgent(s, FakeLiveBackend(), None, None, delegate_all=True)
+        try:
+            idle = await agent.tool_task("status")
+            s.planning = SimpleNamespace(
+                confirmed=['note "Plan: x" (ok)', 'open "Instacart" (ok)', 'type #4 "secret" (ok)'],
+                said=["Instacart has both at Walmart."],
+            )
+            busy = await agent.tool_task("status")
+        finally:
+            s.planning = None
+            await s.close()
+        return idle, busy
+
+    idle, busy = asyncio.run(run())
+    assert "now" not in idle
+    assert busy["now"] == {
+        "steps": ['open "Instacart" (ok)', "type [redacted]"],
+        "said": ["Instacart has both at Walmart."],
+    }
+
+
+def test_the_planners_say_is_spoken_only_when_live_is_just_the_voice():
+    async def run(delegate_all):
+        s, _ = local_session()
+        s.ws = AsyncMock()
+        backend = FakeLiveBackend()
+        backend.send_text = AsyncMock()
+        agent = LiveAgent(s, backend, None, None, delegate_all=delegate_all)
+        try:
+            await agent.planner_said("Instacart has both at Walmart.")
+        finally:
+            await s.close()
+        return [c.args[0] for c in backend.send_text.await_args_list]
+
+    assert asyncio.run(run(True)) == ["[Freefall note] Instacart has both at Walmart."]
+    assert asyncio.run(run(False)) == []

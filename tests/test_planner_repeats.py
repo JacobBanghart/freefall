@@ -385,3 +385,13 @@ def test_a_new_question_starts_the_screen_loop_guard_over(same, stuck_at):
             stuck = i + 1
             break
     assert stuck == stuck_at
+
+
+def test_typing_the_same_text_a_third_time_gets_one_hint():
+    """Instacart, 2026-12-28: it searched, went back and searched again, five times."""
+    scripts = [f'type "bouillon"\nclick {i * 90 + 10} 20\n' for i in range(5)] + ['done "found it"\n']
+    brain, provider, _, _ = _live(scripts, max_turns=8)
+    _screen_moves_after_each_action(brain)
+    asyncio.run(brain.run("find bouillon"))
+    told = ["typed the same text 3 times" in c["messages"][1].content for c in provider.calls[:5]]
+    assert told == [False, False, False, True, False]

@@ -180,6 +180,20 @@
       "checks": [],
       "summary": "(?i)date (&|and) time",
       "max_turns": 3
+    },
+    {
+      "id": "shop-compare",
+      "request": "Order me one 8 oz jar of Better Than Bouillon beef on this page: put it in the cart.",
+      "reach": "phone",
+      "setup": [
+        "am start -a android.intent.action.VIEW -d http://127.0.0.1:8899/shop.html -p com.android.chrome"
+      ],
+      "checks": [],
+      "fetched": [
+        "/added?store=Vallarta"
+      ],
+      "summary": "(?i)vallarta",
+      "max_turns": 12
     }
   ]
 }

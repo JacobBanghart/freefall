@@ -50,6 +50,37 @@ fn plain_line(text: &str) -> bool {
     !rules::has_line_break(text) && !text.chars().any(|c| c.is_control() || is_format(c))
 }
 
+/// An app by its name ("Instacart"), not a link, a mail address or a file.
+fn app_name(text: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let file = text
+        .char_indices()
+        .any(|(i, c)| c == '.' && text[i + 1..].chars().next().is_some_and(word));
+    !text.trim().is_empty() && !file && !text.contains([':', '/', '\\', '@'])
+}
+
+/// `opens_checkout`: every name of the element says it only goes to the
+/// checkout page ("Go to checkout, Checkout with cart total of $10.84"), and
+/// nothing else in them, or in a dialog around it, is a risk word.
+fn opens_checkout(el: &Value) -> bool {
+    let only_goes = |name: &String| {
+        let low = freefall_pycompat::text::lower(name.trim());
+        let Some(rest) = ["go", "proceed", "continue"]
+            .iter()
+            .find_map(|v| low.strip_prefix(&format!("{v} to checkout")))
+        else {
+            return false;
+        };
+        if rest.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+            return false;
+        }
+        let tail = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ',' || c == '·');
+        !risky(tail.strip_prefix("checkout with cart total of").unwrap_or(rest))
+    };
+    let names = element_names(el);
+    !names.is_empty() && names.iter().all(only_goes) && !risky(&element_dialog(el))
+}
+
 /// `SafetyGate.floor`: why the line asks whatever else is true, or "".
 pub fn floor(targets: &[Value]) -> String {
     for el in targets {
@@ -85,7 +116,16 @@ pub fn assess(cmd: &Command, gate: &Rules, context: &str, targets: &[Value]) -> 
     if !gate.needs_risk_check(&g, &[]) {
         return Verdict::Allow(String::new());
     }
+    if cmd.verb == "open" && app_name(g.text.as_deref().unwrap_or("")) {
+        // Bringing an app to the front sends nothing; what is done in it is
+        // checked line by line (`irreversible_only`).
+        return Verdict::Allow("opens an app (policy: irreversible only)".into());
+    }
     let chord = !gate.held_keys(&[]).is_empty() || gate.mouse_held(&[]);
+    if !chord && ["click", "el_press"].contains(&cmd.verb.as_str()) && targets.len() == 1 && opens_checkout(&targets[0])
+    {
+        return Verdict::Allow("opens the checkout page (policy: irreversible only)".into());
+    }
     if !chord {
         if rules::TEXT_VERBS.contains(&cmd.verb.as_str()) {
             if plain_line(g.text.as_deref().unwrap_or("")) {
@@ -129,13 +169,14 @@ pub fn assess(cmd: &Command, gate: &Rules, context: &str, targets: &[Value]) -> 
 }
 
 /// The Approve/Deny card's text (`WireGate.ask`): the line, with what it
-/// lands on when the reason names it.
-pub fn summary(cmd: &Command, reason: &str) -> String {
+/// lands on: named by the reason, the line's own element, or what is under
+/// a tap by position (`targets`).
+pub fn summary(cmd: &Command, reason: &str, targets: &[Value]) -> String {
     let target = if let Some(t) = reason.strip_prefix("target is ") {
         t.to_string()
     } else if reason.starts_with("the focused element") {
         reason.to_string()
-    } else if let Some(el) = cmd.args.get("element").filter(|e| e.is_object()) {
+    } else if let Some(el) = cmd.args.get("element").filter(|e| e.is_object()).or(targets.first()) {
         element_describe(el)
     } else {
         String::new()
@@ -221,8 +262,13 @@ mod tests {
     fn risky_targets_and_tasks_ask() {
         assert_eq!(verdict("press #2", "say hi"), Verdict::Ask("risk 1.00 >= 0.6".into()));
         assert_eq!(
-            summary(&cmd("press #2"), "risk 1.00 >= 0.6"),
+            summary(&cmd("press #2"), "risk 1.00 >= 0.6", &[]),
             "press #2 (button \"Send\")"
+        );
+        let under = [json!({"role": "button", "title": "Place order"})];
+        assert_eq!(
+            summary(&cmd("click 500 500"), "risk 1.00 >= 0.6", &under),
+            "click 500 500 (button \"Place order\")"
         );
         assert_eq!(
             verdict("press #3", "tidy photos"),
@@ -235,8 +281,35 @@ mod tests {
             verdict("press enter", "send Bob the report"),
             Verdict::Ask("the focused element is unknown in a task that sends, pays or deletes".into())
         );
-        assert!(asks(&verdict("open \"Messages\"", "send Bob the report")));
+        // An app by name never asks, whatever the task says; a link still may.
+        assert!(!asks(&verdict("open \"Messages\"", "send Bob the report")));
+        assert!(asks(&verdict("open \"https://example.com\"", "send Bob the report")));
         assert!(!asks(&verdict("open \"Settings\"", "turn on dark mode")));
+    }
+
+    #[test]
+    fn going_to_the_checkout_runs_and_ordering_asks() {
+        let tap = |title: &str| {
+            let c = cmd("click 286 1195");
+            let el = [json!({"role": "button", "title": title})];
+            asks(&assess(
+                &c,
+                &Rules::new(Platform::Linux),
+                "Task: order bouillon\nRecent: ",
+                &el,
+            ))
+        };
+        assert!(!tap("Go to checkout, Checkout with cart total of $10.84"));
+        assert!(!tap("Proceed to checkout"));
+        for name in [
+            "Checkout",
+            "Go to checkout and pay",
+            "Go to checkout · Place order",
+            "Place order",
+            "Buy now",
+        ] {
+            assert!(tap(name), "{name}");
+        }
     }
 
     #[test]

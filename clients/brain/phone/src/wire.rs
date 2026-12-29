@@ -64,6 +64,10 @@ pub struct Wire<T: Transport> {
     pub requests: VecDeque<Request>,
     /// A task runs: a request typed meanwhile is refused.
     pub busy: bool,
+    /// Live handed over the running task: it says what the planner says.
+    pub delegated: bool,
+    /// The running task and its last steps, for Live's `task status`.
+    pub progress: Value,
     /// The user's Stop (computer.input.nack), until the task ends.
     pub stopped: bool,
     pub closed: bool,
@@ -90,6 +94,8 @@ impl<T: Transport> Wire<T> {
             apps: Vec::new(),
             requests: VecDeque::new(),
             busy: false,
+            delegated: false,
+            progress: Value::Null,
             stopped: false,
             closed: false,
             results: HashMap::new(),
@@ -310,12 +316,11 @@ impl<T: Transport> Wire<T> {
                 json!({"ok": false, "error": "the phone runs one task at a time and keeps no list: delegate it when it's time"})
             }
             _ => {
-                let tasks: Vec<Value> = if self.busy {
-                    vec![json!({"state": "active"})]
+                if self.busy {
+                    json!({"ok": true, "tasks": [self.progress["task"]], "now": self.progress["now"]})
                 } else {
-                    Vec::new()
-                };
-                json!({"ok": true, "tasks": tasks})
+                    json!({"ok": true, "tasks": []})
+                }
             }
         };
         self.emit(live::RESULT, json!({"call_id": d["call_id"], "result": result}));

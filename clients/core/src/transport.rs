@@ -80,6 +80,16 @@ pub fn brain_addr(url: &str, tailnet: bool) -> Result<SocketAddr, String> {
     Ok(addr)
 }
 
+/// Nothing was read in time, or the system cut the read short: Android
+/// freezes and thaws an app behind the lock screen, and a read with a timeout
+/// then ends in EINTR. The connection is fine either way.
+pub fn nothing_read(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+    )
+}
+
 pub struct WsTransport {
     ws: WebSocket<TcpStream>,
 }
@@ -116,14 +126,23 @@ impl WsTransport {
         })?;
         Ok(WsTransport { ws })
     }
+
+    fn send(&mut self, m: Message) -> Result<(), String> {
+        let mut sent = self.ws.send(m);
+        // Cut short, not lost: the rest of the message waits in the buffer.
+        while matches!(&sent, Err(tungstenite::Error::Io(e)) if e.kind() == ErrorKind::Interrupted) {
+            sent = self.ws.flush();
+        }
+        sent.map_err(|e| e.to_string())
+    }
 }
 
 impl Transport for WsTransport {
     fn send_text(&mut self, text: String) -> Result<(), String> {
-        self.ws.send(Message::text(text)).map_err(|e| e.to_string())
+        self.send(Message::text(text))
     }
     fn send_binary(&mut self, bytes: Vec<u8>) -> Result<(), String> {
-        self.ws.send(Message::binary(bytes)).map_err(|e| e.to_string())
+        self.send(Message::binary(bytes))
     }
     fn recv(&mut self, timeout: Duration) -> Result<Option<Incoming>, String> {
         self.ws
@@ -143,9 +162,7 @@ impl Transport for WsTransport {
                 )),
                 Ok(Message::Close(_)) => Ok(Some(Incoming::Closed)),
                 Ok(_) => continue, // ping/pong: tungstenite answers on the next write
-                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                    Ok(None)
-                }
+                Err(tungstenite::Error::Io(e)) if nothing_read(&e) => Ok(None),
                 Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
                     Ok(Some(Incoming::Closed))
                 }

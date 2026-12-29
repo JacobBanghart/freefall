@@ -624,3 +624,15 @@ fn staying_on_the_same_screen_whatever_the_steps_ends_stuck() {
     assert_eq!(done["status"], "stuck");
     assert_eq!(done["turns"], 10);
 }
+
+#[test]
+fn typing_the_same_text_a_third_time_gets_one_hint() {
+    // Instacart, 2026-12-28: it searched, went back and searched again.
+    let run = Setup::new("find bouillon", |n, _| match n {
+        5 => "done \"Found it.\"".into(),
+        n => format!("type \"bouillon\"\nclick {} 140", 110 + n * 10),
+    })
+    .run();
+    let hinted = |n: usize| run.user(n).contains("typed the same text 3 times");
+    assert_eq!((1..5).map(hinted).collect::<Vec<_>>(), [false, false, true, false]);
+}

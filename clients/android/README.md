@@ -18,7 +18,7 @@ Sideload only: Google Play restricts AccessibilityService apps that aren't acces
 | Background | `press #N`, `type #N`, `focus #N` through accessibility actions. `type "…"` sets the focused field, `press escape` is Back, and `scroll` makes the list under the point scroll itself. Taps and drags are refused | AX, UIA, AT-SPI actions |
 | Drive | Taps, long presses (`click X Y right`), swipes (`drag`, `scroll`) as accessibility gestures. Back and Home are global actions. No other keys | posted mouse and keyboard |
 | Stop (Esc twice) | The app's Stop button, the system's floating accessibility button, and the Stop on the Live notification | Esc twice |
-| Confirmations | Freefall comes to the front with the line and Approve or Deny, and the session keeps running meanwhile (`ConfirmPolicy::Ask`). Approved, the bound app comes back and the line runs. The countdown, or Stop, denies | macOS app asks; headless clients deny |
+| Confirmations | A card over the app at work, with Live on too, names the line and what it lands on, with Approve and Deny; the app stays in front and the session keeps running meanwhile (`ConfirmPolicy::Ask`). The countdown, or Stop, denies | macOS app asks; headless clients deny |
 | Live | Mic at 16 kHz (the call source, with echo cancelling), upsampled to the protocol's 24 kHz `audio_in`, plus frames. Replies play aloud (`voice_out` through AAudio, routed like a call so the echo canceller hears them) and show as text. Speaking over a reply cuts it at once. `"speak": false` keeps it text only | macOS app |
 
 `session.create.platform` is `android`. The brain then writes a touch prompt with the same command

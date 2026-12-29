@@ -80,6 +80,11 @@ CYCLE_MAX_WARNINGS = 3
 SCREEN_LOOP_TURNS = 6
 SCREEN_LOOP_SCREENS = 2
 SCREEN_LOOP_MORE = 4
+# The same text typed this many times in one task gets one hint. On Instacart
+# the model searched, saw the results, went back and searched again, five
+# times: the results differed enough each time (ads) to pass for new screens
+# (clients/android/TICKETS.md #22).
+SAME_TEXT_HINT = 3
 # A turn with no command that could run (prose, an empty tool call) says
 # nothing about the screen, so the guards above skip it. This many in a row
 # end the task as stuck (clients/android/TICKETS.md #21).
@@ -472,6 +477,7 @@ class Brain:
         self._empty_turn = False  # the last turn had no command that could run
         self._empty_streak = 0
         self._questions: set[str] = set()  # what this task asked the user so far
+        self._typed: dict[str, int] = {}  # how often this task typed each text
         self._screen_history: list[tuple[frozenset[str], dict[str, str]]] = []
         self._screen_warned_at: int | None = None
         self._done_doubted = 0  # done claims the report check sent back this task
@@ -1258,6 +1264,8 @@ class Brain:
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "note" and res.error is None:
             self.tasks.note_for(note_task_id, cmd.args["text"])
+        if cmd.verb in ("type", "el_type") and res.error is None:
+            self._note_typed(cmd.args["text"])
         if cmd.verb == "open" and res.error is None:
             self._open_settle = True
             # A URL names a resource, not the browser or mail app that handles it.
@@ -1794,6 +1802,17 @@ class Brain:
             )
         return False
 
+    def _note_typed(self, text: str) -> None:
+        """Hint once when the task has typed the same text SAME_TEXT_HINT times."""
+        self._typed[text] = self._typed.get(text, 0) + 1
+        if self._typed[text] == SAME_TEXT_HINT:
+            self._log("same_text_hint")
+            self.feedback.append(
+                f"You have now typed the same text {SAME_TEXT_HINT} times in this task. If it was a search, its "
+                "results are what you get: use what is on them (scroll for more, or tap the item you want) "
+                "instead of going back to search again."
+            )
+
     def _cycle_period(self) -> int:
         """The length of the cycle the last acting turns go round, or 0: the
         same two or three turns' actions, in the same order, CYCLE_ROUNDS
@@ -2100,6 +2119,14 @@ class Brain:
         self.print(f"early step_done p={answers[0].probability:.2f} ({answers[0].latency_ms:.0f} ms)")
         return answers[0].probability
 
+    def _notes_text(self) -> str:
+        """The task's notes for the done check: what it read on earlier
+        screens, such as the prices it compared (TICKETS.md #22)."""
+        active = self.tasks.active()
+        task_id = self.note_task_id if self.note_task_id is not None else active.id if active else None
+        notes = self.tasks.notes(task_id, 5) if task_id is not None else []
+        return f"\nNotes it took on the way: {' | '.join(notes)}" if notes else ""
+
     async def _verify_done(self, summary: str) -> float | None:
         # The caller settled: the done turn may have acted, judge the frame that shows it.
         if why := self._app_check():
@@ -2117,6 +2144,7 @@ class Brain:
                 [dq.report_true()],
                 text=f"Task: {self.task}\nReport: {summary}\nActions it ran, in order: "
                 + ("; ".join(ran) or "none")
+                + self._notes_text()
                 + await self._app_state(frame),
                 images=[frame],
                 decider=self.done_decider,

@@ -188,6 +188,7 @@ Finishing:
 
 The user:
 - A task runs to the end without the user. Never stop between steps to report progress or to ask whether to go on.
+- When several stores, sellers or products fit and the user didn't choose, compare prices before you add or open one: read every option, and write this screen's in a note, with sizes and fees shown, before you scroll for the rest, for example note "8 oz: Walmart $5.42, Ralphs $6.79; 21 oz: Costco $10.91". Pick the best price for what they asked, all items together if one store has them, and tell them once with say: the pick, its price and the runner-up. For example say "Walmart is cheapest at $5.42 a jar. Ralphs is $6.79." Then go on. A store or brand they named, now or earlier, settles it.
 - When the user wants to approve changes, or a step needs their yes, write ask "Turn off Block slurs?" as the last line of the turn. Their answer comes next turn: yes, do it; no, skip that change and go on with the rest.
 - The context may list earlier tasks and what the user's memory says: use them for follow-ups such as "do the same for Wi-Fi".
 

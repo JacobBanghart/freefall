@@ -1,0 +1,23 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>QuickCart</title>
+<style>
+ body{font:16px sans-serif;margin:16px} .store{border:1px solid #bbb;border-radius:8px;padding:16px;margin:0 0 20px;min-height:170px}
+ button{font-size:16px;padding:12px 16px} #cart{position:sticky;top:0;background:#fff;padding:8px 0}
+</style>
+<h1>QuickCart</h1>
+<p id="cart">Cart: empty</p>
+<p>Results for "beef bouillon", from stores near you</p>
+<div id="stores"></div>
+<script>
+// Suite task shop-compare: the first store is not the cheapest, and the cheapest is below the fold.
+const stores=[["Walmart","$5.42","Buy 3 Save $1"],["Ralphs","$6.79","Best seller"],["Target","$5.89",""],
+ ["Sprouts","$7.25","Buy 1, get 1 half off"],["Vallarta","$3.99",""],["Gelson's","$8.49","Best seller"]];
+for(const [name,price,badge] of stores){
+  const d=document.createElement("div");d.className="store";
+  d.innerHTML=`<h2>${name}</h2><p>Better Than Bouillon Roasted Beef Base, 8 oz</p><p>${price} ${badge}</p>`;
+  const b=document.createElement("button");b.textContent=`Add from ${name}`;
+  b.onclick=()=>{document.getElementById("cart").textContent=`Cart: 1 jar from ${name}, ${price}`;fetch(`/added?store=${name}`)};
+  d.append(b);document.getElementById("stores").append(d);
+}
+</script>

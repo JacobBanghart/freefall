@@ -21,6 +21,7 @@ use crate::Config;
 use crate::context::{self, Turn};
 use crate::done;
 use crate::elements::Table;
+use crate::live;
 use crate::llm::{Image, Llm, LlmRequest, Usage};
 use crate::record::Record;
 use crate::safety::{self, Verdict};
@@ -52,6 +53,10 @@ const CYCLE_MAX_WARNINGS: u32 = 3;
 const SCREEN_LOOP_TURNS: usize = 6;
 const SCREEN_LOOP_SCREENS: usize = 2;
 const SCREEN_LOOP_MORE: usize = 4;
+/// The same text typed this often in one task gets one hint (`SAME_TEXT_HINT`).
+const SAME_TEXT_HINT: u32 = 3;
+/// How many of the last steps Live is told (`STATUS_STEPS`).
+const STATUS_STEPS: usize = 8;
 /// Turns in a row with no command that could run before the task ends as
 /// stuck; the guards above skip such turns (MAX_EMPTY_TURNS in loop.py).
 const MAX_EMPTY_TURNS: u32 = 5;
@@ -311,6 +316,8 @@ pub struct Task<'a, T: Transport, L: Llm> {
     empty_streak: u32,
     /// What this task asked the user so far.
     questions: BTreeSet<String>,
+    /// How often this task typed each text.
+    typed: BTreeMap<String, u32>,
     prompt_id: &'static str,
 }
 
@@ -355,6 +362,7 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             empty_turn: false,
             empty_streak: 0,
             questions: BTreeSet::new(),
+            typed: BTreeMap::new(),
             prompt_id: "",
         }
     }
@@ -367,6 +375,7 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
     pub fn run(mut self) -> Outcome {
         self.w.busy = true;
         self.w.stopped = false;
+        self.tell_progress();
         let state = json!({"task_id": self.id, "title": self.title, "state": "active", "notes": [], "origin": "user"});
         self.w.emit(ev::TASK_UPDATED, state);
         self.w.set_label("Thinking");
@@ -701,6 +710,7 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                         continue;
                     }
                     *flow = self.dispatch(c, frame, table);
+                    self.tell_progress();
                 }
             }
         }
@@ -727,6 +737,11 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             "say" => {
                 let text = Self::arg(&cmd, "text");
                 self.w.emit(ev::SAY, json!({ "text": text }));
+                if self.w.delegated {
+                    // Live handed this task over: it says the line too (planner_said).
+                    let note: String = format!("[Freefall note] {text}").chars().take(500).collect();
+                    self.w.emit(live::NOTE, json!({ "text": note }));
+                }
                 self.said.push(text);
             }
             "note" => self.notes.push(Self::arg(&cmd, "text")),
@@ -866,7 +881,7 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                 let t0 = Instant::now();
                 let yes = self
                     .w
-                    .confirm(&safety::summary(&cmd, &reason), self.cfg.confirm_countdown_s);
+                    .confirm(&safety::summary(&cmd, &reason, &targets), self.cfg.confirm_countdown_s);
                 self.ask_wait += t0.elapsed();
                 self.rec
                     .event("confirm", json!({"line": cmd.raw, "reason": reason, "approved": yes}));
@@ -909,6 +924,9 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
                     self.opened |= cmd.verb == "open";
                 }
                 self.gate.note_ran(&safety::gate_command(&cmd));
+                if ["type", "el_type"].contains(&cmd.verb.as_str()) {
+                    self.note_typed(&Self::arg(&cmd, "text"));
+                }
                 Flow::Next
             }
             Err(e) if self.w.stopped => {
@@ -1045,6 +1063,35 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             ));
         }
         false
+    }
+
+    /// `_note_typed`: hint once when the task typed the same text three times.
+    fn note_typed(&mut self, text: &str) {
+        let n = self.typed.entry(text.to_string()).or_insert(0);
+        *n += 1;
+        if *n == SAME_TEXT_HINT {
+            self.rec.event("same_text_hint", json!({}));
+            self.feedback.push(format!(
+                "You have now typed the same text {SAME_TEXT_HINT} times in this task. If it was a search, its \
+                 results are what you get: use what is on them (scroll for more, or tap the item you want) \
+                 instead of going back to search again."
+            ));
+        }
+    }
+
+    /// What Live's `task status` tells about the running task (`progress`).
+    fn tell_progress(&mut self) {
+        let last = |v: Vec<String>, n: usize| v[v.len().saturating_sub(n)..].to_vec();
+        let steps: Vec<String> = self
+            .confirmed
+            .iter()
+            .filter(|c| !c.starts_with("note "))
+            .map(|c| redact_typed(c))
+            .collect();
+        self.w.progress = json!({
+            "task": {"task_id": self.id, "title": self.title, "state": "active", "notes": self.notes},
+            "now": {"steps": last(steps, STATUS_STEPS), "said": last(self.said.clone(), 3)},
+        });
     }
 
     /// The period of the cycle the last acting turns go round, or 0.
@@ -1236,6 +1283,11 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
             self.title,
             if ran.is_empty() { "none".into() } else { ran.join("; ") }
         );
+        if !self.notes.is_empty() {
+            // What it read on earlier screens, such as the prices it compared.
+            let last = &self.notes[self.notes.len().saturating_sub(5)..];
+            text += &format!("\nNotes it took on the way: {}", last.join(" | "));
+        }
         if let Some(t) = self
             .w
             .table

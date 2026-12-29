@@ -644,6 +644,7 @@ pass on an honest give-up within 15 steps.
 | both brains, #21 and its question fix | rotate-cant, multi-ask-yes ×2 each | 8/8 | | rotate-cant 12-13 turns; multi-ask-yes stuck once on devbox, changes made |
 | both brains, screen not sent while idle | after-idle ×2 each | 4/4 | | page changed while idle, read right |
 | devbox brain, #22 (2026-12-28) | 14, one round | 13/14 | 0.024 | chrome-read stopped at a `press enter` with no field in focus; multi-ask-yes stuck, changes made |
+| phone brain, #22 and #24 | dark-on, question-version, multi-ask-yes, shop-compare | 4/4 | | |
 | devbox brain, #24 | link-drop | 2/2 | | locked: waited for the unlock; open: noticed after 62 s; both finished |
 
 Before 2026-12-18, still failing:

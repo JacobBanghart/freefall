@@ -71,7 +71,9 @@ def test_a_run_that_ends_before_its_first_turn_logs_its_end():
         session.current = task.id
 
         async def no_frames(_):
-            return RunResult("error", error="no frames: no app Freefall may use is in front on the phone")
+            return RunResult(
+                "error", error="no frames: no app Freefall may use is in front on the phone (is it locked?)"
+            )
 
         b = SimpleNamespace(run=no_frames, run_logged=False, cfg=SimpleNamespace(guide=False), said=[])
         await session.plan(b, task)

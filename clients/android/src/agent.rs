@@ -5,7 +5,7 @@
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use freefall_client_core::privacy::CaptureScope;
 use freefall_client_core::protocol::brain::Speaker;
@@ -176,7 +176,8 @@ fn keep_connected(s: &Settings, cmds: &Receiver<Cmd>, confirms: &Receiver<bool>,
         tries += 1;
         say(ui, format!("session lost: {e}; reconnecting in {wait} s"));
         if connected {
-            carry.lost = Some(Instant::now());
+            // Lost again before the task went on: it counts from the first time.
+            carry.lost.get_or_insert_with(SystemTime::now);
         }
         if let Some(t) = &carry.task {
             say(ui, format!("to resume after reconnecting: {t}"));
@@ -220,23 +221,41 @@ struct Carry {
     /// The task active when it was lost (the brain cancels it when the
     /// socket closes): sent again, so the work goes on.
     task: Option<String>,
-    /// When it was lost.
-    lost: Option<Instant>,
+    /// When it was lost, until the task goes on or is given up. The clock, not
+    /// `Instant`: that one stands still while the phone sleeps.
+    lost: Option<SystemTime>,
 }
 
-/// Longer than this without the brain and the cut-off task is not taken up
-/// again: the user has moved on, and the phone must not start acting by itself.
-const RESUME_WITHIN: Duration = Duration::from_secs(120);
+/// Longer than this since the connection was lost and the cut-off task is not
+/// taken up again: the user has moved on, and the phone must not start acting
+/// by itself. Long enough to walk from a car into the house's Wi-Fi.
+const RESUME_WITHIN: Duration = Duration::from_secs(300);
+
+/// What becomes of a cut-off task now.
+#[derive(Debug, PartialEq)]
+enum CutOff {
+    GoOn,
+    /// The phone is locked: a task there can only fail, for want of a screen.
+    WaitForUnlock,
+    GiveUp,
+}
+
+fn cut_off_task(gone: Duration, unlocked: bool) -> CutOff {
+    match (gone <= RESUME_WITHIN, unlocked) {
+        (false, _) => CutOff::GiveUp,
+        (true, true) => CutOff::GoOn,
+        (true, false) => CutOff::WaitForUnlock,
+    }
+}
 
 /// How long the screen is still sent after a request, after Live was asked to
 /// start and after a task's last news, with no task active and Live off.
 const AWAKE: Duration = Duration::from_secs(10);
 
 impl Carry {
-    /// The task to take up again after a gap of `gone`, once. A request typed
-    /// meanwhile replaces it: the brain runs one at a time.
-    fn resume(&mut self, gone: Duration, typed: bool) -> Option<String> {
-        self.task.take().filter(|_| !typed && gone <= RESUME_WITHIN)
+    /// How long ago the connection was lost.
+    fn gone(&self) -> Duration {
+        self.lost.and_then(|t| t.elapsed().ok()).unwrap_or_default()
     }
 }
 
@@ -362,24 +381,21 @@ fn session<T: Transport>(
         say(ui, "live: on again after reconnecting".into());
         c.live_start(s.live_provider.as_deref(), s.speak)?;
     }
-    // Cut off by the lost connection: the work goes on, unless it was long ago.
-    let cut_off = carry.task.clone();
-    let gone = carry.lost.take().map_or(Duration::ZERO, |t| t.elapsed());
-    if let Some(title) = carry.resume(gone, text.is_some()) {
-        say(ui, format!("resuming after {} s: {title}", gone.as_secs()));
-        c.send_text(&resumed(&title))?;
-        carry.task = Some(title); // until the brain says how it goes
-    } else if let Some(title) = cut_off {
-        say(ui, format!("not resumed: {title}"));
-        if text.is_none() {
-            ui(Update::Stopped(format!("The connection was lost and this didn't finish: {title}")));
-        }
-    }
-    // Typed while reconnecting.
+    // Typed while reconnecting: it replaces a cut-off task, as the brain runs
+    // one at a time.
     if let Some(text) = text {
+        if let Some(title) = carry.task.take() {
+            say(ui, format!("not resumed: {title}"));
+        }
         say(ui, format!("you: {text}"));
         c.send_text(&text)?;
     }
+    // Cut off by the lost connection: the loop below takes it up again.
+    let mut cut_off = carry.task.is_some();
+    if !cut_off {
+        carry.lost = None;
+    }
+    let mut unlock_logged = false;
     let mut last_frame = Instant::now() - Duration::from_secs(5);
     // With nothing to do the screen stays on the phone: no frames, no
     // element tables. A request opens the window before its task is active.
@@ -423,6 +439,35 @@ fn session<T: Transport>(
                 c.send_front(now.clone())?;
                 front = now;
             }
+            if let Some(title) = carry.task.clone().filter(|_| cut_off) {
+                let gone = carry.gone();
+                match cut_off_task(gone, backends::unlocked()) {
+                    CutOff::GoOn => {
+                        cut_off = false;
+                        carry.lost = None;
+                        say(ui, format!("resuming after {} s: {title}", gone.as_secs()));
+                        // Its app first: the brain waits only so long for a screen.
+                        bring_forward(ui, &shared);
+                        awake_until = Instant::now() + AWAKE;
+                        c.send_text(&resumed(&title))?; // `carry` keeps it: it can be cut off again
+                    }
+                    CutOff::WaitForUnlock if !unlock_logged => {
+                        unlock_logged = true;
+                        say(ui, format!("the phone is locked; once it is unlocked this goes on: {title}"));
+                    }
+                    CutOff::WaitForUnlock => {}
+                    CutOff::GiveUp => {
+                        cut_off = false;
+                        carry.lost = None;
+                        carry.task = None;
+                        say(ui, format!("not resumed after {} s: {title}", gone.as_secs()));
+                        ui(Update::Stopped(format!("The connection was lost and this didn't finish: {title}")));
+                        if let Err(err) = ferrotwin_apps::launch(APP_ID) {
+                            say(ui, format!("could not come forward: {err:?}"));
+                        }
+                    }
+                }
+            }
         }
         if let Some(until) = asking {
             let answer = match confirms.try_recv() {
@@ -443,6 +488,12 @@ fn session<T: Transport>(
                 Ok(Cmd::Text(text)) => {
                     awake_until = Instant::now() + AWAKE;
                     say(ui, format!("you: {text}"));
+                    if std::mem::take(&mut cut_off) {
+                        carry.lost = None;
+                        if let Some(title) = carry.task.take() {
+                            say(ui, format!("not resumed: {title}"));
+                        }
+                    }
                     c.send_text(&text)?;
                     if !mem.question.is_empty() {
                         mem.question.clear(); // answered (it stays in the task's outcome)
@@ -554,6 +605,9 @@ fn session<T: Transport>(
                     // What a lost connection would cut off.
                     if t.state == "active" {
                         active = Some(id.clone());
+                        // Asked by voice while the cut-off one waited: it replaces it.
+                        cut_off = false;
+                        carry.lost = None;
                         carry.task = Some(t.title.clone());
                     } else if active.as_ref() == Some(&id) {
                         active = None;
@@ -818,13 +872,22 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_off_task_goes_on_only_soon_after_and_unless_the_user_asked_for_another() {
-        let cut = || Carry { task: Some("read the thread".into()), ..Carry::default() };
-        let mut c = cut();
-        assert_eq!(c.resume(Duration::from_secs(8), false).as_deref(), Some("read the thread"));
-        assert_eq!(c.resume(Duration::from_secs(8), false), None); // once
-        assert_eq!(cut().resume(RESUME_WITHIN + Duration::from_secs(1), false), None);
-        assert_eq!(cut().resume(Duration::from_secs(8), true), None);
+    fn a_cut_off_task_goes_on_soon_after_once_the_phone_is_unlocked() {
+        let soon = Duration::from_secs(155);
+        let late = RESUME_WITHIN + Duration::from_secs(1);
+        assert_eq!(cut_off_task(soon, true), CutOff::GoOn);
+        assert_eq!(cut_off_task(soon, false), CutOff::WaitForUnlock);
+        assert_eq!(cut_off_task(late, true), CutOff::GiveUp);
+        assert_eq!(cut_off_task(late, false), CutOff::GiveUp);
+    }
+
+    #[test]
+    fn a_loss_counts_from_the_first_one() {
+        let first = SystemTime::now() - Duration::from_secs(100);
+        let mut c = Carry { lost: Some(first), ..Carry::default() };
+        c.lost.get_or_insert_with(SystemTime::now);
+        assert!(c.gone() >= Duration::from_secs(100));
+        assert_eq!(Carry::default().gone(), Duration::ZERO);
     }
 
     #[test]

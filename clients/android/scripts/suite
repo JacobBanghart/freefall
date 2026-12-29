@@ -91,6 +91,9 @@ def start_brain(config: Path, runs: Path, log: Path) -> subprocess.Popen:
 
 def install(serial: str) -> None:
     adb(serial, "install", "-r", "-g", str(APK))
+    # An emulator stopped soon after (it is restarted when it grows too big)
+    # comes back without an app that never reached its disk.
+    shell(serial, "sync")
     ensure_accessibility(serial)
 
 

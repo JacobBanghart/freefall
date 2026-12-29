@@ -416,7 +416,7 @@ impl<'a, T: Transport, L: Llm> Task<'a, T, L> {
         }
         if self.w.frame.is_none() {
             o.status = "error".into();
-            o.error = Some("no frames: no app Freefall may use is in front on the phone".into());
+            o.error = Some("no frames: no app Freefall may use is in front on the phone (is it locked?)".into());
             return o;
         }
         let mut turn = 0;

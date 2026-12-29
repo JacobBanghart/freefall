@@ -2198,7 +2198,9 @@ class Brain:
         first = await self.ring.wait_first(timeout=10.0 if android else 5.0)
         if first is None:
             if android:
-                return RunResult("error", error="no frames: no app Freefall may use is in front on the phone")
+                return RunResult(
+                    "error", error="no frames: no app Freefall may use is in front on the phone (is it locked?)"
+                )
             return RunResult("error", error="no frames captured (Screen Recording permission?)")
         if android and start - (self.ring.newest() or first).t > STALE_START_S:
             # The phone was idle: that frame is from whenever it last worked.

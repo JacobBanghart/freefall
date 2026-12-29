@@ -9,7 +9,7 @@
 use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::{Message, WebSocket};
@@ -90,8 +90,74 @@ pub fn nothing_read(e: &std::io::Error) -> bool {
     )
 }
 
+/// A write that moves nothing for this long means the link is dead. Without a
+/// limit the session hangs in it for minutes, deaf to Stop too: a phone in a
+/// car lost its network and only heard of it 155 s later
+/// (clients/android/TICKETS.md #24). Longer than the 20 s a moving car's link
+/// freezes for and then goes on (PING_TIMEOUT_S in server/__init__.py).
+const SEND_STALLED: Duration = Duration::from_secs(30);
+/// How long one try to write waits: a try cut short by a frozen app counts as
+/// one, however long the freeze.
+const SEND_TRY: Duration = Duration::from_secs(1);
+/// Nothing heard for this long, not even the answer to a ping: the link is
+/// dead, though nothing was sent that would show it. As long as the brain
+/// waits for this side (PING_TIMEOUT_S).
+const SILENT: Duration = Duration::from_secs(60);
+/// Quiet for this long, and the brain is pinged. It pings every 20 s itself,
+/// but a new connection can die before its first.
+const PING_AFTER: Duration = Duration::from_secs(25);
+
 pub struct WsTransport {
     ws: WebSocket<TcpStream>,
+    silence: Silence,
+    /// [`SEND_STALLED`].
+    send_limit: Duration,
+}
+
+/// How long the brain has been silent while this app was listening.
+struct Silence {
+    limit: Duration,
+    /// Asked for a sign of life since the last thing heard.
+    pinged: bool,
+    quiet: Duration,
+    last: Instant,
+}
+
+impl Silence {
+    fn new(limit: Duration) -> Self {
+        Silence {
+            limit,
+            pinged: false,
+            quiet: Duration::ZERO,
+            last: Instant::now(),
+        }
+    }
+    fn heard(&mut self) {
+        self.pinged = false;
+        self.quiet = Duration::ZERO;
+        self.last = Instant::now();
+    }
+    /// A read found nothing. A gap between reads counts as a second at most,
+    /// since a frozen app wasn't listening.
+    fn nothing(&mut self) -> Quiet {
+        self.quiet += self.last.elapsed().min(Duration::from_secs(1));
+        self.last = Instant::now();
+        if self.pinged && self.quiet >= self.limit {
+            Quiet::TooLong
+        } else if !self.pinged && self.quiet >= PING_AFTER.min(self.limit / 2) {
+            self.pinged = true;
+            Quiet::Ping
+        } else {
+            Quiet::Fine
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Quiet {
+    Fine,
+    Ping,
+    TooLong,
 }
 
 impl WsTransport {
@@ -113,6 +179,7 @@ impl WsTransport {
         let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("cannot reach the brain: {e}"))?;
         stream.set_nodelay(true).ok();
         stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+        stream.set_write_timeout(Some(SEND_TRY)).map_err(|e| e.to_string())?;
         let mut request = url.into_client_request().map_err(|e| format!("bad brain URL: {e}"))?;
         if let Some(t) = token {
             let value = format!("Bearer {t}").parse().map_err(|_| "bad session token")?;
@@ -124,13 +191,35 @@ impl WsTransport {
             }
             e => format!("handshake failed: {e}"),
         })?;
-        Ok(WsTransport { ws })
+        Ok(WsTransport {
+            ws,
+            silence: Silence::new(SILENT),
+            send_limit: SEND_STALLED,
+        })
+    }
+
+    /// Give up after this long: on a send that moves nothing, and on a silent
+    /// brain (tests).
+    #[doc(hidden)]
+    pub fn set_limits(&mut self, limit: Duration) {
+        self.send_limit = limit;
+        self.silence.limit = limit;
     }
 
     fn send(&mut self, m: Message) -> Result<(), String> {
         let mut sent = self.ws.send(m);
+        let mut stalled = Duration::ZERO;
         // Cut short, not lost: the rest of the message waits in the buffer.
-        while matches!(&sent, Err(tungstenite::Error::Io(e)) if e.kind() == ErrorKind::Interrupted) {
+        while let Err(tungstenite::Error::Io(e)) = &sent {
+            if !nothing_read(e) {
+                break;
+            }
+            if e.kind() != ErrorKind::Interrupted {
+                stalled += SEND_TRY;
+                if stalled >= self.send_limit {
+                    return Err(format!("nothing gets through to the brain ({} s)", stalled.as_secs()));
+                }
+            }
             sent = self.ws.flush();
         }
         sent.map_err(|e| e.to_string())
@@ -150,7 +239,11 @@ impl Transport for WsTransport {
             .set_read_timeout(Some(timeout.max(Duration::from_millis(1))))
             .map_err(|e| e.to_string())?;
         loop {
-            return match self.ws.read() {
+            let read = self.ws.read();
+            if read.is_ok() {
+                self.silence.heard();
+            }
+            return match read {
                 Ok(Message::Text(t)) => Ok(Some(Incoming::Text(t.as_str().to_string()))),
                 Ok(Message::Binary(b)) => Ok(Some(Incoming::Binary(b.to_vec()))),
                 // Why it closed goes in the log: "brain closed the session"
@@ -162,7 +255,19 @@ impl Transport for WsTransport {
                 )),
                 Ok(Message::Close(_)) => Ok(Some(Incoming::Closed)),
                 Ok(_) => continue, // ping/pong: tungstenite answers on the next write
-                Err(tungstenite::Error::Io(e)) if nothing_read(&e) => Ok(None),
+                Err(tungstenite::Error::Io(e)) if nothing_read(&e) => {
+                    match self.silence.nothing() {
+                        Quiet::Fine => {}
+                        Quiet::Ping => self.send(Message::Ping(Vec::new().into()))?,
+                        Quiet::TooLong => {
+                            return Err(format!(
+                                "nothing heard from the brain for {} s",
+                                self.silence.limit.as_secs()
+                            ));
+                        }
+                    }
+                    Ok(None)
+                }
                 Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
                     Ok(Some(Incoming::Closed))
                 }
@@ -204,6 +309,23 @@ impl Transport for MemTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silent_brain_is_pinged_then_given_up_and_a_freeze_is_not_silence() {
+        let ago = |ms| Instant::now() - Duration::from_millis(ms);
+        let mut s = Silence::new(Duration::from_millis(2500));
+        // A frozen app: one long gap is a second at most.
+        s.last = ago(90_000);
+        assert_eq!(s.nothing(), Quiet::Fine);
+        s.last = ago(600);
+        assert_eq!(s.nothing(), Quiet::Ping);
+        s.last = ago(100);
+        assert_eq!(s.nothing(), Quiet::Fine); // time to answer
+        s.last = ago(900);
+        assert_eq!(s.nothing(), Quiet::TooLong);
+        s.heard();
+        assert_eq!(s.nothing(), Quiet::Fine);
+    }
 
     #[test]
     fn only_loopback_brains() {

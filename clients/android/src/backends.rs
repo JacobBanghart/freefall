@@ -185,6 +185,12 @@ fn front_app() -> Option<a11y::A11yWindow> {
         .find(|w| w.kind == A11yWindowKind::Application && w.focused)
 }
 
+/// Some app is on screen, Freefall's own included. Behind the lock screen, or
+/// with the screen off, Android reports only its own system windows.
+pub fn unlocked() -> bool {
+    a11y::windows().iter().any(|w| w.kind == A11yWindowKind::Application)
+}
+
 /// Make `package` readable too (the whole phone's reach).
 pub fn allow(package: &str) {
     let mut readable = a11y::readable_packages();

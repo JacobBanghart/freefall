@@ -601,6 +601,25 @@ screen, a socket read with a timeout then ends in EINTR, and the client took tha
 connection. It now reads again (the brain's socket, and Gemini Live's on the phone brain).
 `clients/core/tests/interrupted_read.rs` does the same by stopping and continuing the process.
 
+## 24. A dead link hangs the app, and a task resumes behind the lock screen
+
+2026-12-28, 18:25: the phone left the car while Freefall was adding to an Instacart cart. No
+traffic got through for 155 s, and the phone was locked meanwhile. Two faults:
+
+- **The app hung.** The write to the brain's socket had no time limit, so the session's thread sat
+  in it until the brain's reset arrived. Meanwhile it couldn't reconnect or take a Stop. A send
+  that moves nothing for 30 s now ends the connection (a moving car's link freezes for up to
+  20 s and then goes on). So does hearing nothing for 60 s, not even the answer to
+  the app's own ping, which covers a link that dies while nothing is being sent.
+- **The task went on behind the lock screen.** It was sent again 2 s after reconnecting, waited
+  10 s for a frame that a locked phone never gives, and failed with "no frames". It now waits for
+  the unlock, brings its app forward and goes on. After 5 minutes (was 2) it is given up, and
+  Freefall comes forward with a card that names it. The 2 minutes were counted from when the app
+  noticed the loss, and by a clock that stops while the phone sleeps; now it is the real gap.
+
+`clients/core/tests/stalled_send.rs` covers the send. `scripts/link-drop` does the whole thing on
+the emulator: the link goes dead mid-task, with the screen locked and with it on.
+
 ## Suite results
 
 12 tasks × 2 rounds on the emulator, Sonnet 5.5 planner, each config with its own brain.
@@ -624,6 +643,8 @@ pass on an honest give-up within 15 steps.
 | phone brain, #21 | new 12, one round | 11/12 | 0.021 | dark-on never ran (probably a leftover update note, which the suite now clears); 2/2 after |
 | both brains, #21 and its question fix | rotate-cant, multi-ask-yes ×2 each | 8/8 | | rotate-cant 12-13 turns; multi-ask-yes stuck once on devbox, changes made |
 | both brains, screen not sent while idle | after-idle ×2 each | 4/4 | | page changed while idle, read right |
+| devbox brain, #22 (2026-12-28) | 14, one round | 13/14 | 0.024 | chrome-read stopped at a `press enter` with no field in focus; multi-ask-yes stuck, changes made |
+| devbox brain, #24 | link-drop | 2/2 | | locked: waited for the unlock; open: noticed after 62 s; both finished |
 
 Before 2026-12-18, still failing:
 - rotate-cant, at 22 and 100 turns where 15 is the bar. The 100-turn run broke its cycle with

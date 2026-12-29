@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""A link that goes dead in the middle of a task, on an emulator (TICKETS.md #24).
+
+    scripts/link-drop --serial emulator-5590 --config suite/sonnet-goal-room.toml [--no-install] [--only locked,open]
+
+The app reaches the brain through a proxy here, which is stopped (SIGSTOP)
+mid-task: the connection stays open and nothing moves, as on a phone that
+drives out of coverage. `locked`: the screen is locked meanwhile; the task must
+wait for the unlock, then finish. `open`: the screen stays on; the app must
+notice by itself and the task must go on. Prints the app's log of each.
+"""
+
+import argparse
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+_spec = spec_from_loader("suite", SourceFileLoader("suite", str(HERE / "suite")))
+suite = module_from_spec(_spec)
+_spec.loader.exec_module(suite)
+
+PROXY_PORT = 8767
+PROXY = f"""
+import asyncio
+async def pipe(r, w):
+    try:
+        while d := await r.read(65536):
+            w.write(d); await w.drain()
+    except OSError: pass
+    finally: w.close()
+async def on(r, w):
+    br, bw = await asyncio.open_connection("127.0.0.1", {suite.PORT})
+    await asyncio.gather(pipe(r, bw), pipe(br, w))
+async def main():
+    async with await asyncio.start_server(on, "127.0.0.1", {PROXY_PORT}) as s: await s.serve_forever()
+asyncio.run(main())
+"""
+TASK = {
+    "request": "Make the text size as large as it goes",
+    "reach": "phone",
+    "setup": ["settings put system font_scale 1.0", "am start -a android.settings.SETTINGS"],
+}
+
+
+def log(serial: str) -> str:
+    return suite.shell(serial, f"run-as {suite.PKG} cat files/freefall.log")
+
+
+def wait(serial: str, pattern: str, seconds: float) -> float:
+    """Until the app's log says `pattern`; how long that took."""
+    start = time.monotonic()
+    while time.monotonic() - start < seconds:
+        if re.search(pattern, log(serial)):
+            return time.monotonic() - start
+        time.sleep(1)
+    raise RuntimeError(f"no /{pattern}/ in {seconds:.0f} s")
+
+
+def unlock(serial: str) -> None:
+    suite.shell(serial, "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+
+
+def scenario(serial: str, locked: bool, runs: Path, proxy: subprocess.Popen) -> None:
+    unlock(serial)
+    suite.shell(serial, f"run-as {suite.PKG} rm -f files/freefall.log")  # not the last run's lines
+    suite.start_task(serial, TASK, runs)
+    wait(serial, r"result c_\d+ ok=true", 60)
+    os.kill(proxy.pid, signal.SIGSTOP)
+    try:
+        if locked:
+            time.sleep(2)
+            suite.shell(serial, "input keyevent KEYCODE_SLEEP")
+        print(f"  noticed after {wait(serial, 'session lost', 120):.0f} s", flush=True)
+    finally:
+        os.kill(proxy.pid, signal.SIGCONT)
+    if locked:
+        wait(serial, "the phone is locked; once it is unlocked", 60)
+        time.sleep(15)  # longer than the brain waits for a first frame
+        if "resuming after" in log(serial):
+            raise RuntimeError("it went on behind the lock screen")
+        unlock(serial)
+    wait(serial, "resuming after", 60)
+    wait(serial, r"(?s)resuming after.*task \S+ done", 120)
+    scale = float(suite.shell(serial, "settings get system font_scale"))
+    if scale < 1.5:
+        raise RuntimeError(f"font_scale is {scale}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--serial", required=True)
+    ap.add_argument("--config", type=Path, required=True)
+    ap.add_argument("--only", default="locked,open")
+    ap.add_argument("--no-install", action="store_true")
+    a = ap.parse_args()
+    if not a.serial.startswith("emulator-"):
+        sys.exit("it locks the device and changes settings: emulators only")
+    runs = Path.home() / ".freefall/android/suite/link-drop"
+    runs.mkdir(parents=True, exist_ok=True)
+    if not a.no_install:
+        suite.install(a.serial)
+    suite.shell(a.serial, "locksettings set-disabled false")
+    brain = suite.start_brain(a.config.resolve(), runs, runs / "brain.log")
+    proxy = subprocess.Popen([sys.executable, "-c", PROXY])
+    suite.adb(a.serial, "reverse", "tcp:8765", f"tcp:{PROXY_PORT}")
+    failed = 0
+    try:
+        for name in a.only.split(","):
+            try:
+                scenario(a.serial, name == "locked", runs, proxy)
+                print(f"PASS {name}", flush=True)
+            except RuntimeError as e:
+                failed += 1
+                print(f"FAIL {name}: {e}", flush=True)
+            print("\n".join("    " + line[:200] for line in log(a.serial).splitlines()), flush=True)
+    finally:
+        proxy.kill()
+        brain.terminate()
+        suite.adb(a.serial, "reverse", "tcp:8765", f"tcp:{suite.PORT}", check=False)
+        suite.shell(a.serial, f"am force-stop {suite.PKG}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
